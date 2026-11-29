@@ -104,11 +104,11 @@ export function AdminCategoriesView({
         />
         <p className="text-xs sm:text-sm text-[#26151D] leading-relaxed">
           <strong className="font-semibold text-[#351522]">
-            Fragrance Categories (Demo Mode):
+            Fragrance Categories:
           </strong>{' '}
           Includes Men, Women, and Unisex audience groups alongside scent
-          collections. Create, edit, toggle visibility, or delete categories in
-          this frontend admin workspace.
+          collections. Create, edit, toggle visibility, or delete categories
+          synced with Supabase and the storefront filter bar.
         </p>
       </div>
 
@@ -243,8 +243,8 @@ export function AdminCategoriesView({
             </h2>
             <p className="text-xs text-[#5C434E] mt-0.5">
               {editingId
-                ? 'Update category details in the demo workspace.'
-                : 'Create a new collection grouping for demo organization.'}
+                ? 'Update category details and storefront grouping.'
+                : 'Create a new collection grouping synced with the storefront.'}
             </p>
           </div>
 

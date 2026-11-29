@@ -6,7 +6,6 @@ import {
   Bell,
   Clock,
   Eye,
-  Info,
   PackageCheck,
   ShoppingBag,
   TrendingUp,
@@ -93,7 +92,7 @@ export function AdminOverviewView({
       id: 'total-orders',
       label: 'Total Orders',
       value: String(metrics.totalOrders),
-      subtext: 'Demo boutique orders',
+      subtext: 'Live boutique orders',
       icon: ShoppingBag,
       action: () => onNavigateSection('orders'),
     },
@@ -101,7 +100,7 @@ export function AdminOverviewView({
       id: 'total-revenue',
       label: 'Total Sales Revenue',
       value: formatPrice(metrics.totalSalesRevenue),
-      subtext: 'Demo active order revenue',
+      subtext: 'Active order revenue',
       icon: TrendingUp,
       action: () => onNavigateSection('reports'),
     },
@@ -109,7 +108,7 @@ export function AdminOverviewView({
       id: 'avg-order-value',
       label: 'Average Order Value',
       value: formatPrice(metrics.averageOrderValue),
-      subtext: 'Across active demo orders',
+      subtext: 'Across active orders',
       icon: PackageCheck,
       action: () => onNavigateSection('reports'),
     },
@@ -141,22 +140,6 @@ export function AdminOverviewView({
 
   return (
     <div className="space-y-7">
-      {/* Transparent Demonstration Data Notice */}
-      <div className="p-4 rounded-xl bg-[#FFF5E9] border border-[#D6AD72]/55 flex items-start gap-3">
-        <Info
-          className="w-4 h-4 text-[#8C6526] shrink-0 mt-0.5"
-          strokeWidth={1.8}
-        />
-        <p className="text-xs sm:text-sm text-[#26151D] leading-relaxed">
-          <strong className="font-semibold text-[#351522]">
-            Demonstration Data Notice:
-          </strong>{' '}
-          All figures, charts, alerts, and order records on this dashboard are
-          sample demonstration data for frontend preview and do not represent
-          actual live business performance until backend APIs are connected.
-        </p>
-      </div>
-
       {/* Six Summary Cards */}
       <section aria-label="Dashboard summary metrics">
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
@@ -195,7 +178,7 @@ export function AdminOverviewView({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[#D6AD72]/25">
             <div>
               <span className="block text-[11px] uppercase tracking-[0.16em] text-[#8C6526] font-semibold mb-0.5">
-                Demo Revenue Series
+                Revenue Series
               </span>
               <h2 className="font-serif text-2xl font-medium text-[#351522]">
                 Sales Overview
@@ -232,7 +215,7 @@ export function AdminOverviewView({
 
           <div className="flex flex-wrap items-baseline justify-between gap-4 text-xs">
             <div>
-              <span className="text-[#5C434E]">Period Sales (Demo): </span>
+              <span className="text-[#5C434E]">Period Sales: </span>
               <strong className="text-base font-semibold text-[#351522] tabular-nums">
                 {formatPrice(rangeTotalRevenue)}
               </strong>
@@ -298,7 +281,7 @@ export function AdminOverviewView({
         <section className="lg:col-span-5 rounded-xl bg-[#FFF5E9] border border-[#D6AD72]/45 p-5 sm:p-6 space-y-5 min-w-0">
           <div className="pb-4 border-b border-[#D6AD72]/25">
             <span className="block text-[11px] uppercase tracking-[0.16em] text-[#8C6526] font-semibold mb-0.5">
-              Status Distribution (Demo)
+              Status Distribution
             </span>
             <h2 className="font-serif text-2xl font-medium text-[#351522]">
               Order Statistics
@@ -465,7 +448,7 @@ export function AdminOverviewView({
           <div className="px-5 sm:px-6 py-4 bg-[#F8F0E7] border-b border-[#D6AD72]/30 flex flex-wrap items-center justify-between gap-3">
             <div>
               <span className="block text-[11px] uppercase tracking-[0.16em] text-[#8C6526] font-semibold">
-                Latest Sample Orders
+                Latest Boutique Orders
               </span>
               <h2 className="font-serif text-2xl font-medium text-[#351522]">
                 Recent Orders

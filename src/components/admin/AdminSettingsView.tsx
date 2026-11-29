@@ -1,4 +1,4 @@
-import { FormEvent, useState } from 'react';
+import { FormEvent, useEffect, useState } from 'react';
 import {
   CheckCircle2,
   Info,
@@ -26,6 +26,10 @@ export function AdminSettingsView({
   const [newZoneWindow, setNewZoneWindow] = useState('');
   const [zoneError, setZoneError] = useState<string | null>(null);
   const [savedSuccess, setSavedSuccess] = useState(false);
+
+  useEffect(() => {
+    setDraft(settings);
+  }, [settings]);
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -77,12 +81,11 @@ export function AdminSettingsView({
         />
         <p className="text-xs sm:text-sm text-[#26151D] leading-relaxed">
           <strong className="font-semibold text-[#351522]">
-            Store Settings (Demo Configuration):
+            Store Settings:
           </strong>{' '}
-          Editable placeholders are shown where verified business details,
-          wallet account numbers, and delivery charges are not yet configured.
-          No real payment credentials or shipping fees are fabricated; changes
-          persist in the current session until backend APIs are connected.
+          Configure business contact details, wallet recipient numbers, payment
+          toggles, and regional delivery charges. Saved changes persist to
+          Supabase and update the live storefront and checkout immediately.
         </p>
       </div>
 
@@ -92,7 +95,7 @@ export function AdminSettingsView({
           className="p-3.5 rounded-xl bg-[#F2F7F4] border border-[#1F4E37]/35 flex items-center gap-2 text-xs font-medium text-[#1F4E37]"
         >
           <CheckCircle2 className="w-4 h-4 shrink-0" strokeWidth={1.7} />
-          <span>Store settings updated in the current admin workspace session.</span>
+          <span>Store settings saved to Supabase and synced with the live storefront.</span>
         </div>
       )}
 
@@ -287,7 +290,7 @@ export function AdminSettingsView({
 
             <div>
               <label className="block text-xs font-medium text-[#351522] mb-1">
-                Easypaisa / JazzCash Receiver Number (Placeholder until configured)
+                Easypaisa / JazzCash Receiver Number
               </label>
               <input
                 type="text"

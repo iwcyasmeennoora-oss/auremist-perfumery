@@ -44,7 +44,7 @@ interface CartPageProps {
   onRemoveItem: (productId: string, size: BottleSize) => void;
   onClearCart: () => void;
   onProceedToCheckout: () => void;
-  onApplyCoupon: (code: string) => { ok: boolean; message: string };
+  onApplyCoupon: (code: string) => Promise<{ ok: boolean; message: string }>;
   onRemoveCoupon: () => void;
 }
 
@@ -64,6 +64,7 @@ export function CartPage({
   onRemoveCoupon,
 }: CartPageProps) {
   const [couponInput, setCouponInput] = useState('');
+  const [isApplyingCoupon, setIsApplyingCoupon] = useState(false);
   const [couponFeedback, setCouponFeedback] = useState<{
     type: 'success' | 'error';
     message: string;
@@ -75,15 +76,21 @@ export function CartPage({
     appliedCoupon,
   );
 
-  const handleCouponSubmit = (e: FormEvent) => {
+  const handleCouponSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    const result = onApplyCoupon(couponInput);
-    setCouponFeedback({
-      type: result.ok ? 'success' : 'error',
-      message: result.message,
-    });
-    if (result.ok) {
-      setCouponInput('');
+    if (isApplyingCoupon) return;
+    setIsApplyingCoupon(true);
+    try {
+      const result = await onApplyCoupon(couponInput);
+      setCouponFeedback({
+        type: result.ok ? 'success' : 'error',
+        message: result.message,
+      });
+      if (result.ok) {
+        setCouponInput('');
+      }
+    } finally {
+      setIsApplyingCoupon(false);
     }
   };
 
@@ -371,7 +378,7 @@ export function CartPage({
                 Order Summary
               </h2>
 
-              {/* Coupon Section (Prepared for Backend Verification) */}
+              {/* Coupon Section (Live Server Verification) */}
               <div className="space-y-3 pb-5 border-b border-[#D6AD72]/30">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <label
@@ -382,7 +389,7 @@ export function CartPage({
                     <span>Coupon Code</span>
                   </label>
                   <span className="text-[11px] text-[#5C434E]">
-                    Server Verification Pending
+                    Verified on Checkout &amp; Cart
                   </span>
                 </div>
 
@@ -400,16 +407,16 @@ export function CartPage({
                   />
                   <button
                     type="submit"
-                    className="px-5 py-2.5 rounded-lg bg-[#351522] text-[#FFF5E9] border border-[#D6AD72] text-xs font-medium tracking-wide hover:bg-[#240D16] transition-colors cursor-pointer whitespace-nowrap min-h-[42px]"
+                    disabled={isApplyingCoupon}
+                    className="px-5 py-2.5 rounded-lg bg-[#351522] text-[#FFF5E9] border border-[#D6AD72] text-xs font-medium tracking-wide hover:bg-[#240D16] transition-colors cursor-pointer whitespace-nowrap min-h-[42px] disabled:opacity-60"
                   >
-                    Apply
+                    {isApplyingCoupon ? 'Checking...' : 'Apply'}
                   </button>
                 </form>
 
                 <p className="text-[11px] text-[#5C434E] leading-relaxed">
-                  No live promotions are active on this preview. Any entered code
-                  will be verified against backend promotion rules once checkout is
-                  connected.
+                  Enter an active promotional code to verify discount eligibility
+                  and minimum order subtotal in real time.
                 </p>
 
                 {/* Applied Coupon State */}

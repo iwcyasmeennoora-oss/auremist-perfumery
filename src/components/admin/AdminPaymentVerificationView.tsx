@@ -1,10 +1,12 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
+  ExternalLink,
   Eye,
   FileImage,
   Info,
+  Loader2,
   Lock,
   MessageSquarePlus,
   RefreshCw,
@@ -18,6 +20,7 @@ import {
   PAYMENT_STATUS_META,
 } from '../../data/adminDemoData';
 import { formatPrice } from '../../data/fragrances';
+import { fetchOrderPaymentProofUrl } from '../../lib/adminApi';
 import { AdminOrderRecord, AdminPaymentStatus } from '../../types/admin';
 
 interface AdminPaymentVerificationViewProps {
@@ -52,8 +55,45 @@ export function AdminPaymentVerificationView({
   const [actionNote, setActionNote] = useState('');
   const [actionError, setActionError] = useState<string | null>(null);
   const [previewOrder, setPreviewOrder] = useState<AdminOrderRecord | null>(null);
+  const [signedProofUrl, setSignedProofUrl] = useState<string | null>(null);
+  const [proofLoading, setProofLoading] = useState(false);
+  const [proofError, setProofError] = useState<string | null>(null);
   const [internalDrafts, setInternalDrafts] = useState<Record<string, string>>({});
   const [savedNoteId, setSavedNoteId] = useState<string | null>(null);
+
+  const loadSignedProof = (orderId: string) => {
+    setSignedProofUrl(null);
+    setProofError(null);
+    setProofLoading(true);
+    fetchOrderPaymentProofUrl(orderId)
+      .then((res) => {
+        if (!res.ok || !res.url) {
+          setProofError(res.message || 'Unable to load payment proof screenshot.');
+          return;
+        }
+        setSignedProofUrl(res.url);
+      })
+      .catch((err) => {
+        setProofError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to load payment proof screenshot.',
+        );
+      })
+      .finally(() => {
+        setProofLoading(false);
+      });
+  };
+
+  useEffect(() => {
+    if (!previewOrder) {
+      setSignedProofUrl(null);
+      setProofError(null);
+      setProofLoading(false);
+      return;
+    }
+    loadSignedProof(previewOrder.id);
+  }, [previewOrder]);
 
   const walletOrders = useMemo(
     () => orders.filter((o) => o.paymentMethod !== 'cod'),
@@ -109,15 +149,15 @@ export function AdminPaymentVerificationView({
         />
         <p className="text-xs sm:text-sm text-[#26151D] leading-relaxed">
           <strong className="font-semibold text-[#351522]">
-            Manual Wallet Transfer Review (Demo Mode):
+            Manual Wallet Transfer Review:
           </strong>{' '}
           Inspect Easypaisa and JazzCash transfers
           {walletRecipientNumber?.trim()
             ? ` sent to ${walletRecipientNumber.trim()}`
             : ' sent to your configured wallet account'}
           . Cash on Delivery (COD) orders never require screenshot verification,
-          payments are never auto-approved, and uploaded proofs remain private
-          until backend storage is connected.
+          payments are never auto-approved, and uploaded proofs remain stored in
+          a private bucket accessible only via short-lived admin signed URLs.
         </p>
       </div>
 
@@ -245,7 +285,7 @@ export function AdminPaymentVerificationView({
                           <Smartphone className="w-3.5 h-3.5 text-[#8C6526]" />
                           <span>
                             {order.hasPrivateProof
-                              ? 'Private Payment Proof Attached (Demo)'
+                              ? 'Private Payment Proof Attached'
                               : 'No screenshot metadata attached'}
                           </span>
                         </p>
@@ -455,7 +495,7 @@ export function AdminPaymentVerificationView({
             <div className="flex items-start justify-between gap-3 pb-3 border-b border-[#D6AD72]/30">
               <div>
                 <span className="block text-[10px] uppercase tracking-[0.16em] text-[#8C6526] font-semibold">
-                  Private Admin-Only Preview (Demo)
+                  Private Admin-Only Proof
                 </span>
                 <h2 className="font-serif text-2xl font-medium text-[#351522] tabular-nums">
                   {previewOrder.orderNumber}
@@ -471,8 +511,8 @@ export function AdminPaymentVerificationView({
               </button>
             </div>
 
-            {/* Simulated Private Wallet Receipt Surface */}
-            <div className="rounded-lg bg-[#F8F0E7] border border-[#D6AD72]/60 p-5 space-y-4">
+            {/* Private Signed Wallet Receipt Surface */}
+            <div className="rounded-lg bg-[#F8F0E7] border border-[#D6AD72]/60 p-4 sm:p-5 space-y-4">
               <div className="flex items-center justify-between text-xs border-b border-[#D6AD72]/30 pb-3">
                 <span className="font-semibold text-[#351522]">
                   {formatPaymentMethodShort(previewOrder.paymentMethod)} Transfer
@@ -484,7 +524,49 @@ export function AdminPaymentVerificationView({
                 </span>
               </div>
 
-              <div className="space-y-2 text-xs">
+              {proofLoading ? (
+                <div className="py-10 flex flex-col items-center justify-center gap-2 text-xs text-[#5C434E]">
+                  <Loader2 className="w-5 h-5 text-[#8C6526] animate-spin" />
+                  <span>Generating temporary signed proof URL...</span>
+                </div>
+              ) : proofError ? (
+                <div className="p-3.5 rounded-lg bg-[#FDF3F5] border border-[#7A1D38]/35 text-xs text-[#7A1D38] space-y-2">
+                  <p className="flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{proofError}</span>
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => loadSignedProof(previewOrder.id)}
+                    className="px-3 py-1 rounded bg-[#7A1D38] text-[#FFF5E9] text-[11px] font-medium cursor-pointer"
+                  >
+                    Retry
+                  </button>
+                </div>
+              ) : signedProofUrl ? (
+                <div className="space-y-2">
+                  <div className="rounded-lg overflow-hidden border border-[#D6AD72]/45 bg-[#FFF5E9] flex items-center justify-center">
+                    <img
+                      src={signedProofUrl}
+                      alt={`Payment receipt for ${previewOrder.orderNumber}`}
+                      className="w-full max-h-80 object-contain"
+                    />
+                  </div>
+                  <div className="flex justify-end">
+                    <a
+                      href={signedProofUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-[#351522] hover:text-[#8C6526]"
+                    >
+                      <span>Open Full Resolution</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  </div>
+                </div>
+              ) : null}
+
+              <div className="space-y-2 text-xs pt-2 border-t border-[#D6AD72]/25">
                 <div className="flex justify-between">
                   <span className="text-[#5C434E]">Sender</span>
                   <span className="font-medium text-[#351522]">
@@ -510,12 +592,6 @@ export function AdminPaymentVerificationView({
                   </span>
                 </div>
               </div>
-
-              <p className="text-[11px] text-[#5C434E] pt-2 border-t border-[#D6AD72]/25 leading-relaxed">
-                Demo receipt preview only. Once backend object storage is
-                connected, signed temporary image URLs accessible exclusively to
-                authenticated admins render here.
-              </p>
             </div>
 
             <div className="flex justify-end">

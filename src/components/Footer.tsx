@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import { Instagram, Mail, MapPin, Phone } from 'lucide-react';
 import {
@@ -6,6 +7,10 @@ import {
   staggerItemVariants,
   VIEWPORT_ONCE,
 } from '../lib/motion';
+import {
+  getPublicStoreConfig,
+  type PublicStoreConfig,
+} from '../lib/shipping';
 import { AppPage } from '../types/perfume';
 import { FloralEmblem } from './FloralEmblem';
 
@@ -26,6 +31,18 @@ export function Footer({
   onOpenTerms,
   onOpenAdminLogin,
 }: FooterProps) {
+  const [storeConfig, setStoreConfig] = useState<PublicStoreConfig>(() =>
+    getPublicStoreConfig(),
+  );
+
+  useEffect(() => {
+    const syncConfig = () => setStoreConfig(getPublicStoreConfig());
+    window.addEventListener('auremist:store-config-updated', syncConfig);
+    return () => {
+      window.removeEventListener('auremist:store-config-updated', syncConfig);
+    };
+  }, []);
+
   return (
     <footer
       id="contact"
@@ -52,7 +69,7 @@ export function Footer({
               </span>
             </button>
             <p className="font-serif italic text-lg text-[#C69A50] mb-6">
-              Find the notes that feel like you.
+              {storeConfig.tagline}
             </p>
 
             {/* Social Media Icons */}
@@ -177,7 +194,7 @@ export function Footer({
             </ul>
           </motion.div>
 
-          {/* Contact Placeholder */}
+          {/* Contact Details */}
           <motion.div variants={staggerItemVariants} className="lg:col-span-3">
             <h3 className="text-[11px] font-semibold tracking-[0.2em] uppercase text-[#C69A50] mb-4">
               Contact
@@ -185,20 +202,20 @@ export function Footer({
             <ul className="space-y-3 text-sm text-[#FFF5E9]/85">
               <li className="flex items-start gap-2.5">
                 <MapPin className="w-4 h-4 text-[#C69A50] shrink-0 mt-0.5" strokeWidth={1.5} />
-                <span>24 Clifton Atelier, Karachi</span>
+                <span>{storeConfig.atelierAddress}</span>
               </li>
               <li className="flex items-center gap-2.5">
                 <Mail className="w-4 h-4 text-[#C69A50] shrink-0" strokeWidth={1.5} />
                 <a
-                  href="mailto:concierge@auremist.com"
+                  href={`mailto:${storeConfig.supportEmail}`}
                   className="hover:text-[#C69A50] transition-colors"
                 >
-                  concierge@auremist.com
+                  {storeConfig.supportEmail}
                 </a>
               </li>
               <li className="flex items-center gap-2.5">
                 <Phone className="w-4 h-4 text-[#C69A50] shrink-0" strokeWidth={1.5} />
-                <span className="tabular-nums">+92 300 000 0000</span>
+                <span className="tabular-nums">{storeConfig.supportPhone}</span>
               </li>
             </ul>
           </motion.div>

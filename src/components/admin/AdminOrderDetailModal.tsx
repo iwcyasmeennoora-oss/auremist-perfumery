@@ -96,7 +96,7 @@ export function AdminOrderDetailModal({
             <div className="px-6 py-5 bg-[#F8F0E7] border-b border-[#D6AD72]/35 flex items-start justify-between gap-4 shrink-0">
               <div className="space-y-1 min-w-0">
                 <span className="block text-[11px] uppercase tracking-[0.18em] text-[#8C6526] font-semibold">
-                  Demo Order Record · {formatAdminDateTime(order.createdAt)}
+                  Order Record · {formatAdminDateTime(order.createdAt)}
                 </span>
                 <h2 className="font-serif text-2xl sm:text-3xl font-semibold text-[#351522] tabular-nums truncate">
                   {order.orderNumber}
@@ -312,8 +312,8 @@ export function AdminOrderDetailModal({
                     <p className="flex items-center gap-1.5 text-[11px] text-[#5C434E] pt-1">
                       <Lock className="w-3 h-3 text-[#8C6526] shrink-0" />
                       <span>
-                        Payment screenshot stored privately; signed admin download
-                        activates once backend storage is connected.
+                        Payment screenshot stored in private bucket (inspectable
+                        in Payment Verification).
                       </span>
                     </p>
                   )}
@@ -325,7 +325,7 @@ export function AdminOrderDetailModal({
                 </div>
               </section>
 
-              {/* Interactive Demo Status Update Controls */}
+              {/* Interactive Order & Payment Status Controls */}
               {onUpdateDemoOrder && (
                 <section className="rounded-xl bg-[#FFF5E9] border border-[#D6AD72]/45 p-5 space-y-4">
                   <div className="flex items-start gap-2 text-xs text-[#5C434E]">
@@ -335,10 +335,10 @@ export function AdminOrderDetailModal({
                     />
                     <p>
                       <strong className="text-[#351522]">
-                        Frontend Demo Controls:
+                        Order Status Controls:
                       </strong>{' '}
-                      Changes below update this preview workspace in memory only
-                      and are not saved to a database yet.
+                      Changes below save directly to Supabase and sync
+                      immediately across Fulfillment and Reports.
                     </p>
                   </div>
 

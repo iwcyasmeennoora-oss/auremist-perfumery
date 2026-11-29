@@ -95,12 +95,11 @@ export function AdminShipmentsView({
         />
         <p className="text-xs sm:text-sm text-[#26151D] leading-relaxed">
           <strong className="font-semibold text-[#351522]">
-            Shipment Management (Demo Mode):
+            Shipment Management:
           </strong>{' '}
           Inspect full delivery addresses, assign courier partners, record
-          tracking references and shipment dates, and update delivery stages in
-          this frontend preview. No real shipments or live courier APIs are
-          connected yet.
+          tracking references and shipment dates, and save fulfillment updates
+          directly to Supabase.
         </p>
       </div>
 
@@ -250,7 +249,7 @@ export function AdminShipmentsView({
 
                   <div className="lg:col-span-3">
                     <label className="block text-[11px] font-medium text-[#351522] mb-1">
-                      Tracking Number (Demo)
+                      Tracking Number
                     </label>
                     <input
                       type="text"

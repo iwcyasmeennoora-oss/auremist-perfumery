@@ -15,6 +15,7 @@ import { LuxuryImage } from './LuxuryImage';
 interface FeaturedCollectionProps {
   products: PerfumeProduct[];
   selectedCategory: FragranceCategory;
+  activeCategories?: string[];
   wishlistIds: string[];
   onSelectCategory: (category: FragranceCategory) => void;
   onAddToCart: (product: PerfumeProduct, size?: BottleSize) => void;
@@ -25,6 +26,7 @@ interface FeaturedCollectionProps {
 export function FeaturedCollection({
   products,
   selectedCategory,
+  activeCategories,
   wishlistIds,
   onSelectCategory,
   onAddToCart,
@@ -32,6 +34,16 @@ export function FeaturedCollection({
   onToggleWishlist,
 }: FeaturedCollectionProps) {
   const [recentlyAddedId, setRecentlyAddedId] = useState<string | null>(null);
+
+  const collectionCategories =
+    activeCategories && activeCategories.length > 0
+      ? ([
+          'All',
+          ...FRAGRANCE_CATEGORIES.filter(
+            (c) => c !== 'All' && activeCategories.includes(c),
+          ),
+        ] as FragranceCategory[])
+      : FRAGRANCE_CATEGORIES;
 
   const visibleProducts =
     selectedCategory === 'All'
@@ -74,7 +86,7 @@ export function FeaturedCollection({
             aria-label="Filter fragrances by olfactive family"
             className="inline-flex flex-wrap items-center justify-center gap-1.5 p-1 rounded-xl bg-[#FFF5E9] border border-[#C69A50]/30"
           >
-            {FRAGRANCE_CATEGORIES.map((category) => {
+            {collectionCategories.map((category) => {
               const isActive = selectedCategory === category;
               return (
                 <button

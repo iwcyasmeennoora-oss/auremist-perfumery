@@ -19,6 +19,22 @@ export function setNoStoreHeaders(res: VercelResponse): void {
   res.setHeader('Expires', '0');
 }
 
+export function applyCookies(res: VercelResponse, cookies?: string[]): void {
+  if (cookies && cookies.length > 0) {
+    res.setHeader('Set-Cookie', cookies);
+  }
+}
+
+export function isHttpsRequest(req: VercelRequest): boolean {
+  const protoHeader = req.headers['x-forwarded-proto'];
+  const proto = Array.isArray(protoHeader)
+    ? protoHeader[0]
+    : protoHeader || '';
+  if (proto.toLowerCase().includes('https')) return true;
+  const socket = req.socket as { encrypted?: boolean } | undefined;
+  return Boolean(socket?.encrypted);
+}
+
 export function sendJson(
   res: VercelResponse,
   statusCode: number,

@@ -151,11 +151,11 @@ export function AdminCouponsView({
         />
         <p className="text-xs sm:text-sm text-[#26151D] leading-relaxed">
           <strong className="font-semibold text-[#351522]">
-            Promotional Coupons (Demo Mode):
+            Promotional Coupons:
           </strong>{' '}
           Add, edit, set usage limits, toggle Active/Inactive status, or delete
-          coupons. Server validation rules will enforce eligibility at checkout
-          when backend APIs connect.
+          coupons. Server validation rules enforce eligibility automatically at
+          checkout.
         </p>
       </div>
 
@@ -469,7 +469,7 @@ export function AdminCouponsView({
                 ) : (
                   <>
                     <Plus className="w-4 h-4 text-[#D6AD72]" strokeWidth={1.8} />
-                    <span>Add Demo Coupon</span>
+                    <span>Add Coupon</span>
                   </>
                 )}
               </button>

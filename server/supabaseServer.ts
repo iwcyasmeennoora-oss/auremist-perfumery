@@ -1,8 +1,10 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import crypto from 'node:crypto';
 
-let cachedClient: SupabaseClient | null = null;
-let cachedConfigKey: string | null = null;
+let cachedAnonClient: SupabaseClient | null = null;
+let cachedAnonConfigKey: string | null = null;
+let cachedServiceClient: SupabaseClient | null = null;
+let cachedServiceConfigKey: string | null = null;
 
 export interface ServerCatalogProductRow {
   id: string;
@@ -24,6 +26,10 @@ export interface ServerCatalogProductRow {
   is_active: boolean;
   featured_rank: number;
   newest_rank: number;
+  image_url?: string | null;
+  top_notes?: string | null;
+  heart_notes?: string | null;
+  base_notes?: string | null;
 }
 
 export interface ServerCatalogVariantRow {
@@ -48,6 +54,29 @@ export interface ServerDeliveryZoneRow {
   is_nationwide_fallback: boolean;
   is_active: boolean;
   sort_order: number;
+}
+
+export interface ServerCategoryRow {
+  id: string;
+  name: string;
+  slug: string;
+  description: string;
+  is_active: boolean;
+  display_order: number;
+}
+
+export interface ServerPublicStoreConfig {
+  storeName: string;
+  tagline: string;
+  supportEmail: string;
+  supportPhone: string;
+  atelierAddress: string;
+  currencyLabel: string;
+  walletRecipientNumber: string;
+  walletInstructions: string;
+  codEnabled: boolean;
+  easypaisaEnabled: boolean;
+  jazzcashEnabled: boolean;
 }
 
 export interface SupabaseConnectionTestResult {
@@ -133,6 +162,20 @@ export type ServerOrderCreateResult =
       isMissingSchema?: boolean;
     };
 
+export interface ValidatedCouponOutcome {
+  ok: true;
+  coupon: {
+    id: string;
+    code: string;
+    label: string;
+    type: 'percentage' | 'fixed';
+    value: number;
+    minOrderPkr: number;
+    usageCount: number;
+  } | null;
+  discountAmountPkr: number;
+}
+
 const PAKISTAN_PROVINCES = [
   'Punjab',
   'Sindh',
@@ -143,42 +186,13 @@ const PAKISTAN_PROVINCES = [
   'Gilgit-Baltistan',
 ] as const;
 
-const SERVER_COUPON_DEFINITIONS: Record<
-  string,
-  {
-    code: string;
-    label: string;
-    type: 'percentage' | 'fixed';
-    value: number;
-    minOrderPkr: number;
-    expiresAt: string;
-  }
-> = {
-  WELCOME10: {
-    code: 'WELCOME10',
-    label: '10% Preview Test (Verified)',
-    type: 'percentage',
-    value: 10,
-    minOrderPkr: 3000,
-    expiresAt: '2026-12-31',
-  },
-  AUREMIST200: {
-    code: 'AUREMIST200',
-    label: 'Rs. 200 Preview Test (Verified)',
-    type: 'fixed',
-    value: 200,
-    minOrderPkr: 2500,
-    expiresAt: '2026-12-31',
-  },
-};
-
 const MAX_PAYMENT_PROOF_BYTES = 5 * 1024 * 1024;
 const idempotencyCache = new Map<
   string,
   { expiresAt: number; result: ServerOrderCreateResult }
 >();
 
-function stripWrappingQuotes(raw: string | undefined): string {
+export function stripWrappingQuotes(raw: string | undefined): string {
   if (!raw || typeof raw !== 'string') return '';
   let trimmed = raw.trim();
   if (
@@ -240,9 +254,10 @@ const KEY_ENV_CANDIDATES = [
   'SUPABASE_PUBLIC_KEY',
 ] as const;
 
-function getServerSupabaseEnv(): {
+export function getServerSupabaseEnv(): {
   url: string | null;
   key: string | null;
+  serviceRoleKey: string | null;
   urlSource: string | null;
   keySource: string | null;
   hasServiceRole: boolean;
@@ -269,24 +284,36 @@ function getServerSupabaseEnv(): {
     }
   }
 
-  const hasServiceRole =
-    stripWrappingQuotes(process.env.SUPABASE_SERVICE_ROLE_KEY).length > 0;
+  const serviceRoleRaw = stripWrappingQuotes(
+    process.env.SUPABASE_SERVICE_ROLE_KEY,
+  );
+  const serviceRoleKey = serviceRoleRaw.length > 0 ? serviceRoleRaw : null;
 
-  return { url, key, urlSource, keySource, hasServiceRole };
+  return {
+    url,
+    key,
+    serviceRoleKey,
+    urlSource,
+    keySource,
+    hasServiceRole: Boolean(serviceRoleKey),
+  };
 }
 
 export function getServerSupabaseDiagnostics(): {
   configured: boolean;
   hasUrl: boolean;
   hasKey: boolean;
+  hasServiceRole: boolean;
   urlVar: string | null;
   keyVar: string | null;
 } {
-  const { url, key, urlSource, keySource } = getServerSupabaseEnv();
+  const { url, key, urlSource, keySource, hasServiceRole } =
+    getServerSupabaseEnv();
   return {
     configured: Boolean(url && key),
     hasUrl: Boolean(url),
     hasKey: Boolean(key),
+    hasServiceRole,
     urlVar: urlSource,
     keyVar: keySource,
   };
@@ -302,23 +329,77 @@ export function getServerSupabaseClient(): SupabaseClient | null {
   if (!url || !key) return null;
 
   const configKey = `${url}::${key.slice(0, 12)}`;
-  if (cachedClient && cachedConfigKey === configKey) {
-    return cachedClient;
+  if (cachedAnonClient && cachedAnonConfigKey === configKey) {
+    return cachedAnonClient;
   }
 
-  cachedClient = createClient(url, key, {
+  cachedAnonClient = createClient(url, key, {
     auth: {
       persistSession: false,
       autoRefreshToken: false,
       detectSessionInUrl: false,
     },
   });
-  cachedConfigKey = configKey;
-  return cachedClient;
+  cachedAnonConfigKey = configKey;
+  return cachedAnonClient;
+}
+
+export function getServiceRoleSupabaseClient(): SupabaseClient | null {
+  const { url, serviceRoleKey } = getServerSupabaseEnv();
+  if (!url || !serviceRoleKey) return null;
+
+  const configKey = `${url}::srv::${serviceRoleKey.slice(0, 12)}`;
+  if (cachedServiceClient && cachedServiceConfigKey === configKey) {
+    return cachedServiceClient;
+  }
+
+  cachedServiceClient = createClient(url, serviceRoleKey, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+    },
+  });
+  cachedServiceConfigKey = configKey;
+  return cachedServiceClient;
+}
+
+export function getAdminEnvDiagnostics(): {
+  configured: boolean;
+  hasUrl: boolean;
+  hasPublishableKey: boolean;
+  hasServiceRole: boolean;
+  missingEnv: string[];
+  message: string;
+} {
+  const { url, key, hasServiceRole } = getServerSupabaseEnv();
+  const missingEnv: string[] = [];
+  if (!url) missingEnv.push('SUPABASE_URL');
+  if (!hasServiceRole) missingEnv.push('SUPABASE_SERVICE_ROLE_KEY');
+
+  if (missingEnv.length === 0) {
+    return {
+      configured: true,
+      hasUrl: true,
+      hasPublishableKey: Boolean(key),
+      hasServiceRole: true,
+      missingEnv: [],
+      message: 'Admin authentication and database access are configured.',
+    };
+  }
+
+  return {
+    configured: false,
+    hasUrl: Boolean(url),
+    hasPublishableKey: Boolean(key),
+    hasServiceRole,
+    missingEnv,
+    message: `Server admin configuration incomplete. Add ${missingEnv.join(' and ')} to your server environment variables (Vercel Project Settings or local .env).`,
+  };
 }
 
 export async function testServerSupabaseConnection(): Promise<SupabaseConnectionTestResult> {
-  const supabase = getServerSupabaseClient();
+  const supabase = getServiceRoleSupabaseClient() ?? getServerSupabaseClient();
   if (!supabase) {
     return {
       ok: false,
@@ -366,9 +447,11 @@ export async function fetchCatalogAndZonesFromSupabase(): Promise<{
   products: ServerCatalogProductRow[];
   variants: ServerCatalogVariantRow[];
   deliveryZones: ServerDeliveryZoneRow[];
+  categories: ServerCategoryRow[];
+  storeConfig: ServerPublicStoreConfig | null;
   message?: string;
 }> {
-  const supabase = getServerSupabaseClient();
+  const supabase = getServiceRoleSupabaseClient() ?? getServerSupabaseClient();
   if (!supabase) {
     return {
       ok: false,
@@ -376,18 +459,37 @@ export async function fetchCatalogAndZonesFromSupabase(): Promise<{
       products: [],
       variants: [],
       deliveryZones: [],
+      categories: [],
+      storeConfig: null,
       message: 'Supabase server environment variables are not configured.',
     };
   }
 
-  const [productsRes, variantsRes, zonesRes] = await Promise.all([
-    supabase
+  const extendedProductSelect =
+    'id, slug, name, subtitle, description, full_description, category, audience_category, fragrance_family, concentration, concentration_percent, label, default_size, price_pkr, original_price_pkr, in_stock, is_active, featured_rank, newest_rank, image_url, top_notes, heart_notes, base_notes';
+  const baseProductSelect =
+    'id, slug, name, subtitle, description, full_description, category, audience_category, fragrance_family, concentration, concentration_percent, label, default_size, price_pkr, original_price_pkr, in_stock, is_active, featured_rank, newest_rank';
+
+  let productsRes = await supabase
+    .from('products')
+    .select(extendedProductSelect)
+    .eq('is_active', true)
+    .order('featured_rank', { ascending: true })
+    .returns<ServerCatalogProductRow[]>();
+
+  if (
+    productsRes.error &&
+    /column|does not exist/i.test(productsRes.error.message ?? '')
+  ) {
+    productsRes = await supabase
       .from('products')
-      .select(
-        'id, slug, name, subtitle, description, full_description, category, audience_category, fragrance_family, concentration, concentration_percent, label, default_size, price_pkr, original_price_pkr, in_stock, is_active, featured_rank, newest_rank',
-      )
+      .select(baseProductSelect)
       .eq('is_active', true)
-      .order('featured_rank', { ascending: true }),
+      .order('featured_rank', { ascending: true })
+      .returns<ServerCatalogProductRow[]>();
+  }
+
+  const [variantsRes, zonesRes, categoriesRes, settingsRes] = await Promise.all([
     supabase
       .from('product_variants')
       .select(
@@ -401,6 +503,17 @@ export async function fetchCatalogAndZonesFromSupabase(): Promise<{
       )
       .eq('is_active', true)
       .order('sort_order', { ascending: true }),
+    supabase
+      .from('categories')
+      .select('id, name, slug, description, is_active, display_order')
+      .eq('is_active', true)
+      .order('display_order', { ascending: true }),
+    supabase
+      .from('public_store_config')
+      .select(
+        'store_name, tagline, support_email, support_phone, atelier_address, currency_label, wallet_recipient_number, wallet_instructions, cod_enabled, easypaisa_enabled, jazzcash_enabled',
+      )
+      .maybeSingle(),
   ]);
 
   const err = productsRes.error || variantsRes.error || zonesRes.error;
@@ -411,7 +524,29 @@ export async function fetchCatalogAndZonesFromSupabase(): Promise<{
       products: [],
       variants: [],
       deliveryZones: [],
+      categories: [],
+      storeConfig: null,
       message: err.message,
+    };
+  }
+
+  let storeConfig: ServerPublicStoreConfig | null = null;
+  if (!settingsRes.error && settingsRes.data) {
+    const row = settingsRes.data as Record<string, unknown>;
+    storeConfig = {
+      storeName: String(row.store_name ?? 'AUREMIST PERFUMERY'),
+      tagline: String(row.tagline ?? 'Find the notes that feel like you.'),
+      supportEmail: String(row.support_email ?? ''),
+      supportPhone: String(row.support_phone ?? ''),
+      atelierAddress: String(row.atelier_address ?? ''),
+      currencyLabel: String(row.currency_label ?? 'PKR (Rs.)'),
+      walletRecipientNumber: String(
+        row.wallet_recipient_number ?? '+92 321 577 2078',
+      ),
+      walletInstructions: String(row.wallet_instructions ?? ''),
+      codEnabled: Boolean(row.cod_enabled ?? true),
+      easypaisaEnabled: Boolean(row.easypaisa_enabled ?? true),
+      jazzcashEnabled: Boolean(row.jazzcash_enabled ?? true),
     };
   }
 
@@ -421,6 +556,11 @@ export async function fetchCatalogAndZonesFromSupabase(): Promise<{
     products: (productsRes.data ?? []) as ServerCatalogProductRow[],
     variants: (variantsRes.data ?? []) as ServerCatalogVariantRow[],
     deliveryZones: (zonesRes.data ?? []) as ServerDeliveryZoneRow[],
+    categories:
+      !categoriesRes.error && Array.isArray(categoriesRes.data)
+        ? (categoriesRes.data as ServerCategoryRow[])
+        : [],
+    storeConfig,
   };
 }
 
@@ -514,68 +654,142 @@ function isZoneCompatible(
   return { compatible: true };
 }
 
-function evaluateCouponForSubtotal(
+export async function validateCouponFromSupabase(
   rawCode: string | null | undefined,
   itemSubtotalPkr: number,
-):
-  | {
-      ok: true;
-      coupon: {
-        code: string;
-        label: string;
-        type: 'percentage' | 'fixed';
-        value: number;
-      } | null;
-      discountAmountPkr: number;
-    }
-  | { ok: false; message: string } {
+): Promise<ValidatedCouponOutcome | { ok: false; statusCode: number; message: string }> {
   if (!rawCode || typeof rawCode !== 'string' || !rawCode.trim()) {
     return { ok: true, coupon: null, discountAmountPkr: 0 };
   }
 
   const normalized = rawCode.trim().toUpperCase();
   if (!/^[A-Z0-9_-]{3,24}$/.test(normalized)) {
-    return { ok: false, message: 'Invalid coupon code format.' };
-  }
-
-  const matched = SERVER_COUPON_DEFINITIONS[normalized];
-  if (!matched) {
     return {
       ok: false,
+      statusCode: 400,
+      message:
+        'Coupon codes may only contain 3–24 letters, numbers, hyphens, or underscores.',
+    };
+  }
+
+  const client = getServiceRoleSupabaseClient() ?? getServerSupabaseClient();
+  if (!client) {
+    return {
+      ok: false,
+      statusCode: 503,
+      message: 'Supabase is not configured on the server to verify coupon codes.',
+    };
+  }
+
+  const { data: row, error } = await client
+    .from('coupons')
+    .select('*')
+    .ilike('code', normalized)
+    .maybeSingle();
+
+  if (error) {
+    if (/could not find the table|relation .* does not exist/i.test(error.message)) {
+      return {
+        ok: false,
+        statusCode: 503,
+        message:
+          'Promotional coupons table is not provisioned yet. Run supabase/admin_migration.sql in Supabase SQL Editor.',
+      };
+    }
+    return {
+      ok: false,
+      statusCode: 502,
+      message: 'Unable to verify promotional code right now.',
+    };
+  }
+
+  if (!row) {
+    return {
+      ok: false,
+      statusCode: 404,
       message: `Coupon code "${normalized}" is invalid or unavailable.`,
+    };
+  }
+
+  const r = row as Record<string, unknown>;
+  if (r.is_active === false) {
+    return {
+      ok: false,
+      statusCode: 400,
+      message: `Coupon code "${normalized}" is currently inactive.`,
     };
   }
 
   const pkToday = new Date().toLocaleDateString('en-CA', {
     timeZone: 'Asia/Karachi',
   });
-  if (matched.expiresAt && pkToday > matched.expiresAt) {
+  const expiresAt = typeof r.expires_at === 'string' ? r.expires_at.slice(0, 10) : null;
+  if (expiresAt && pkToday > expiresAt) {
     return {
       ok: false,
+      statusCode: 400,
       message: `Coupon code "${normalized}" has expired.`,
     };
   }
 
-  if (itemSubtotalPkr < matched.minOrderPkr) {
+  const usageCount = Math.max(0, Number(r.usage_count ?? 0));
+  const usageLimit =
+    r.usage_limit !== null && r.usage_limit !== undefined
+      ? Number(r.usage_limit)
+      : null;
+  if (usageLimit !== null && Number.isFinite(usageLimit) && usageCount >= usageLimit) {
     return {
       ok: false,
-      message: `Coupon code ${normalized} requires a minimum subtotal of Rs. ${matched.minOrderPkr}.`,
+      statusCode: 400,
+      message: `Coupon code "${normalized}" has reached its redemption limit.`,
+    };
+  }
+
+  const minOrderPkr = Math.max(0, Number(r.min_order_pkr ?? 0));
+  if (itemSubtotalPkr < minOrderPkr) {
+    return {
+      ok: false,
+      statusCode: 400,
+      message: `Coupon code ${normalized} requires a minimum subtotal of Rs. ${minOrderPkr.toLocaleString('en-US')}.`,
+    };
+  }
+
+  const rawType = String(r.type ?? r.discount_type ?? 'percentage').toLowerCase();
+  const discountType: 'percentage' | 'fixed' =
+    rawType === 'fixed' ? 'fixed' : 'percentage';
+  const value = Math.max(0, Math.round(Number(r.value ?? 0)));
+  if (value <= 0) {
+    return {
+      ok: false,
+      statusCode: 400,
+      message: `Coupon code "${normalized}" does not have a valid discount amount.`,
     };
   }
 
   const rawDiscount =
-    matched.type === 'percentage'
-      ? Math.round((itemSubtotalPkr * matched.value) / 100)
-      : Math.round(matched.value);
+    discountType === 'percentage'
+      ? Math.round((itemSubtotalPkr * value) / 100)
+      : Math.round(value);
   const discountAmountPkr = Math.min(itemSubtotalPkr, Math.max(0, rawDiscount));
+
+  const code = String(r.code ?? normalized).toUpperCase();
+  const description = typeof r.description === 'string' ? r.description.trim() : '';
+  const label =
+    description ||
+    (discountType === 'percentage'
+      ? `${value}% Boutique Discount`
+      : `Rs. ${value.toLocaleString('en-US')} Boutique Discount`);
 
   return {
     ok: true,
     coupon: {
-      code: matched.code,
-      label: matched.label,
-      type: matched.type,
-      value: matched.value,
+      id: String(r.id ?? ''),
+      code,
+      label,
+      type: discountType,
+      value,
+      minOrderPkr,
+      usageCount,
     },
     discountAmountPkr,
   };
@@ -623,7 +837,9 @@ function formatSupabaseErrorMessage(error: {
 export async function createOrderViaServerSupabase(
   body: CreateOrderRequestBody,
 ): Promise<ServerOrderCreateResult> {
-  const supabase = getServerSupabaseClient();
+  const serviceClient = getServiceRoleSupabaseClient();
+  const publicClient = getServerSupabaseClient();
+  const supabase = serviceClient ?? publicClient;
   if (!supabase) {
     return {
       ok: false,
@@ -738,6 +954,50 @@ export async function createOrderViaServerSupabase(
     };
   }
 
+  // Enforce active store payment toggles if store_settings exists
+  let lowStockThreshold = 5;
+  const settingsCheck = await supabase
+    .from('public_store_config')
+    .select('cod_enabled, easypaisa_enabled, jazzcash_enabled')
+    .maybeSingle();
+
+  if (!settingsCheck.error && settingsCheck.data) {
+    const cfg = settingsCheck.data as Record<string, unknown>;
+    if (paymentMethod === 'cod' && cfg.cod_enabled === false) {
+      return {
+        ok: false,
+        statusCode: 400,
+        message: 'Cash on Delivery is currently disabled by store settings.',
+      };
+    }
+    if (paymentMethod === 'easypaisa' && cfg.easypaisa_enabled === false) {
+      return {
+        ok: false,
+        statusCode: 400,
+        message: 'Easypaisa transfers are currently disabled by store settings.',
+      };
+    }
+    if (paymentMethod === 'jazzcash' && cfg.jazzcash_enabled === false) {
+      return {
+        ok: false,
+        statusCode: 400,
+        message: 'JazzCash transfers are currently disabled by store settings.',
+      };
+    }
+  }
+
+  if (serviceClient) {
+    const thrRes = await serviceClient
+      .from('store_settings')
+      .select('low_stock_threshold')
+      .eq('id', 'default')
+      .maybeSingle();
+    if (!thrRes.error && thrRes.data) {
+      const val = Number((thrRes.data as Record<string, unknown>).low_stock_threshold);
+      if (Number.isFinite(val) && val >= 1) lowStockThreshold = val;
+    }
+  }
+
   const rawItems = Array.isArray(body.items) ? body.items : [];
   if (rawItems.length === 0 || rawItems.length > 50) {
     return {
@@ -843,6 +1103,8 @@ export async function createOrderViaServerSupabase(
 
   let itemSubtotalPkr = 0;
   const verifiedItems: Array<{
+    variantId: string;
+    currentStock: number;
     productId: string;
     productSlug: string;
     productName: string;
@@ -865,7 +1127,8 @@ export async function createOrderViaServerSupabase(
       };
     }
 
-    if (!prod.in_stock || Number(variant.stock_count) <= 0) {
+    const availableStock = Number(variant.stock_count);
+    if (!prod.in_stock || availableStock <= 0) {
       return {
         ok: false,
         statusCode: 400,
@@ -873,7 +1136,7 @@ export async function createOrderViaServerSupabase(
       };
     }
 
-    if (Number(variant.stock_count) < entry.quantity) {
+    if (availableStock < entry.quantity) {
       return {
         ok: false,
         statusCode: 400,
@@ -894,6 +1157,8 @@ export async function createOrderViaServerSupabase(
     itemSubtotalPkr += lineTotal;
 
     verifiedItems.push({
+      variantId: variant.id as string,
+      currentStock: availableStock,
       productId: prod.id as string,
       productSlug: prod.slug as string,
       productName: prod.name as string,
@@ -905,7 +1170,10 @@ export async function createOrderViaServerSupabase(
     });
   }
 
-  const couponEval = evaluateCouponForSubtotal(body.couponCode, itemSubtotalPkr);
+  const couponEval = await validateCouponFromSupabase(
+    body.couponCode,
+    itemSubtotalPkr,
+  );
   if (!couponEval.ok) {
     return {
       ok: false,
@@ -1076,6 +1344,118 @@ export async function createOrderViaServerSupabase(
 
   await supabase.from('order_items').insert(orderItemsRows);
 
+  // Post-order privileged inventory, coupon & admin notification updates
+  if (serviceClient) {
+    const affectedProductIds = new Set<string>();
+    const lowStockAlerts: Array<{
+      productName: string;
+      size: string;
+      sku: string;
+      nextStock: number;
+    }> = [];
+
+    for (const entry of verifiedItems) {
+      const nextStock = Math.max(0, entry.currentStock - entry.quantity);
+      const { error: stockErr } = await serviceClient
+        .from('product_variants')
+        .update({ stock_count: nextStock })
+        .eq('id', entry.variantId);
+      if (!stockErr) {
+        affectedProductIds.add(entry.productId);
+        if (nextStock <= lowStockThreshold) {
+          lowStockAlerts.push({
+            productName: entry.productName,
+            size: entry.size,
+            sku: entry.sku,
+            nextStock,
+          });
+        }
+      }
+    }
+
+    for (const pid of affectedProductIds) {
+      const { data: prodVariants } = await serviceClient
+        .from('product_variants')
+        .select('stock_count, is_active')
+        .eq('product_id', pid);
+      if (Array.isArray(prodVariants)) {
+        const anyInStock = prodVariants.some(
+          (v) => v.is_active !== false && Number(v.stock_count) > 0,
+        );
+        await serviceClient
+          .from('products')
+          .update({ in_stock: anyInStock })
+          .eq('id', pid);
+      }
+    }
+
+    if (couponEval.coupon?.id) {
+      await serviceClient
+        .from('coupons')
+        .update({ usage_count: couponEval.coupon.usageCount + 1 })
+        .eq('id', couponEval.coupon.id);
+    }
+
+    const notifRows: Array<{
+      title: string;
+      message: string;
+      category: 'payment' | 'order' | 'inventory';
+      unread: boolean;
+      target_section: string;
+      related_order_id: string | null;
+    }> = [
+      isManualTransfer
+        ? {
+            title: 'Payment Verification Required',
+            message: `${fullName} placed ${orderNumber} via ${paymentMethod === 'easypaisa' ? 'Easypaisa' : 'JazzCash'} (Rs. ${grandTotalPkr.toLocaleString('en-US')}) with transfer screenshot.`,
+            category: 'payment',
+            unread: true,
+            target_section: 'payment-verification',
+            related_order_id: orderId,
+          }
+        : {
+            title: 'New Cash on Delivery Order',
+            message: `${fullName} placed COD order ${orderNumber} from ${city} (Rs. ${grandTotalPkr.toLocaleString('en-US')}).`,
+            category: 'order',
+            unread: true,
+            target_section: 'orders',
+            related_order_id: orderId,
+          },
+    ];
+
+    for (const alert of lowStockAlerts) {
+      notifRows.push({
+        title: alert.nextStock === 0 ? 'Variant Out of Stock' : 'Low Stock Alert',
+        message: `${alert.productName} ${alert.size} (${alert.sku}) now has ${alert.nextStock} bottle(s) remaining.`,
+        category: 'inventory',
+        unread: true,
+        target_section: 'inventory',
+        related_order_id: null,
+      });
+    }
+
+    await serviceClient.from('admin_notifications').insert(notifRows);
+    await serviceClient.from('admin_activity_logs').insert({
+      admin_email: null,
+      title: isManualTransfer
+        ? `Manual payment proof submitted (${orderNumber})`
+        : `New COD order received (${orderNumber})`,
+      detail: `${fullName} (${city}) · Rs. ${grandTotalPkr.toLocaleString('en-US')}`,
+      order_number: orderNumber,
+      kind: isManualTransfer ? 'payment' : 'order',
+    });
+  }
+
+  const publicItems = verifiedItems.map(({ variantId: _v, currentStock: _s, ...rest }) => rest);
+  const publicCoupon = couponEval.coupon
+    ? {
+        code: couponEval.coupon.code,
+        label: couponEval.coupon.label,
+        type: couponEval.coupon.type,
+        value: couponEval.coupon.value,
+      }
+    : null;
+
   const successResult: ServerOrderCreateResult = {
     ok: true,
     statusCode: 201,
@@ -1088,9 +1468,9 @@ export async function createOrderViaServerSupabase(
     grandTotal: grandTotalPkr,
     deliveryZoneId: zone.id,
     deliveryZoneName: zone.name,
-    coupon: couponEval.coupon,
+    coupon: publicCoupon,
     paymentProofPath: uploadedProofPath,
-    items: verifiedItems,
+    items: publicItems,
   };
 
   if (rawIdemp) {

@@ -1,17 +1,20 @@
-import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  AlertCircle,
   BarChart3,
   Bell,
   Boxes,
   ChevronRight,
   FolderTree,
   LayoutDashboard,
+  Loader2,
   LogOut,
   Menu,
   Package,
   PanelLeftClose,
   PanelLeftOpen,
+  RefreshCw,
   Search,
   Settings,
   ShieldCheck,
@@ -22,21 +25,41 @@ import {
   X,
 } from 'lucide-react';
 import {
-  DEMO_ADMIN_ACTIVITY,
-  DEMO_ADMIN_ORDERS,
   INITIAL_ADMIN_CATEGORIES,
   INITIAL_ADMIN_COUPONS,
-  INITIAL_ADMIN_NOTIFICATIONS,
   INITIAL_ADMIN_PRODUCTS,
   INITIAL_STORE_SETTINGS,
   ORDER_STATUS_META,
   PAYMENT_STATUS_META,
 } from '../../data/adminDemoData';
+import {
+  adjustAdminInventory,
+  createAdminCategory,
+  createAdminCoupon,
+  deleteAdminCategory,
+  deleteAdminCoupon,
+  deleteAdminProduct,
+  fetchAdminBootstrap,
+  fetchAdminSession,
+  logoutAdmin,
+  reviewAdminOrderPayment,
+  saveAdminOrderInternalNote,
+  saveAdminProduct,
+  saveAdminStoreSettings,
+  toggleAdminCategory,
+  toggleAdminCoupon,
+  toggleAdminProductStatus,
+  updateAdminCategory,
+  updateAdminCoupon,
+  updateAdminNotification,
+  updateAdminOrder,
+  updateAdminOrderShipment,
+} from '../../lib/adminApi';
 import { LUXURY_EASE } from '../../lib/motion';
 import {
-  loadStoreSettingsFromStorage,
-  loadStoredCheckoutOrders,
-  saveStoreSettingsToStorage,
+  mapAdminZonesToOptions,
+  setServerDeliveryZones,
+  setServerStoreConfig,
 } from '../../lib/shipping';
 import {
   AdminActivityEntry,
@@ -64,53 +87,6 @@ import { AdminProductsView } from './AdminProductsView';
 import { AdminReportsView } from './AdminReportsView';
 import { AdminSettingsView } from './AdminSettingsView';
 import { AdminShipmentsView } from './AdminShipmentsView';
-
-const DEMO_SESSION_STORAGE_KEY = 'auremist_admin_demo_session_v1';
-
-function loadDemoAdminSession(): AdminSession | null {
-  try {
-    const raw = window.sessionStorage.getItem(DEMO_SESSION_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<AdminSession>;
-    if (
-      parsed &&
-      parsed.isDemoUiSession === true &&
-      typeof parsed.email === 'string' &&
-      typeof parsed.displayName === 'string' &&
-      typeof parsed.signedInAt === 'string'
-    ) {
-      return {
-        email: parsed.email,
-        displayName: parsed.displayName,
-        signedInAt: parsed.signedInAt,
-        isDemoUiSession: true,
-      };
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-function saveDemoAdminSession(next: AdminSession | null) {
-  try {
-    if (!next) {
-      window.sessionStorage.removeItem(DEMO_SESSION_STORAGE_KEY);
-      return;
-    }
-    window.sessionStorage.setItem(
-      DEMO_SESSION_STORAGE_KEY,
-      JSON.stringify({
-        email: next.email,
-        displayName: next.displayName,
-        signedInAt: next.signedInAt,
-        isDemoUiSession: true,
-      }),
-    );
-  } catch {
-    // Ignore storage quota / privacy mode errors
-  }
-}
 
 interface AdminDashboardProps {
   activeSection: AdminSection;
@@ -162,9 +138,15 @@ export function AdminDashboard({
   onNavigateSection,
   onReturnToStorefront,
 }: AdminDashboardProps) {
-  const [session, setSession] = useState<AdminSession | null>(() =>
-    loadDemoAdminSession(),
+  const [session, setSession] = useState<AdminSession | null>(null);
+  const [isCheckingSession, setIsCheckingSession] = useState(true);
+  const [isLoadingWorkspace, setIsLoadingWorkspace] = useState(false);
+  const [missingEnv, setMissingEnv] = useState<string[]>([]);
+  const [configMessage, setConfigMessage] = useState<string | undefined>(
+    undefined,
   );
+  const [actionError, setActionError] = useState<string | null>(null);
+
   const intendedSectionRef = useRef<Exclude<AdminSection, 'login'>>(
     activeSection !== 'login' ? activeSection : 'dashboard',
   );
@@ -174,38 +156,91 @@ export function AdminDashboard({
   const [ordersSearchExternal, setOrdersSearchExternal] = useState('');
   const [productsSearchExternal, setProductsSearchExternal] = useState('');
 
-  const [orders, setOrders] = useState<AdminOrderRecord[]>(() => {
-    const stored = loadStoredCheckoutOrders();
-    const seen = new Set(stored.map((o) => o.orderNumber));
-    return [...stored, ...DEMO_ADMIN_ORDERS.filter((o) => !seen.has(o.orderNumber))];
-  });
-  const [products, setProducts] =
-    useState<AdminProductRecord[]>(INITIAL_ADMIN_PRODUCTS);
+  const [orders, setOrders] = useState<AdminOrderRecord[]>([]);
+  const [products, setProducts] = useState<AdminProductRecord[]>(
+    INITIAL_ADMIN_PRODUCTS,
+  );
   const [categories, setCategories] = useState<AdminCategoryRecord[]>(
     INITIAL_ADMIN_CATEGORIES,
   );
-  const [coupons, setCoupons] =
-    useState<AdminCouponRecord[]>(INITIAL_ADMIN_COUPONS);
+  const [coupons, setCoupons] = useState<AdminCouponRecord[]>(
+    INITIAL_ADMIN_COUPONS,
+  );
   const [notifications, setNotifications] = useState<AdminNotificationEntry[]>(
-    INITIAL_ADMIN_NOTIFICATIONS,
+    [],
   );
-  const [settings, setSettings] = useState<AdminStoreSettings>(() =>
-    loadStoreSettingsFromStorage(INITIAL_STORE_SETTINGS),
+  const [settings, setSettings] = useState<AdminStoreSettings>(
+    INITIAL_STORE_SETTINGS,
   );
-  const [activity, setActivity] =
-    useState<AdminActivityEntry[]>(DEMO_ADMIN_ACTIVITY);
+  const [activity, setActivity] = useState<AdminActivityEntry[]>([]);
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
 
+  const loadWorkspaceData = useCallback(async () => {
+    setIsLoadingWorkspace(true);
+    setActionError(null);
+    try {
+      const payload = await fetchAdminBootstrap();
+      setOrders(payload.orders);
+      setProducts(payload.products);
+      setCategories(payload.categories);
+      setCoupons(payload.coupons);
+      setSettings(payload.settings);
+      setNotifications(payload.notifications);
+      setActivity(payload.activity);
+      setServerStoreConfig(payload.settings);
+      setServerDeliveryZones(
+        mapAdminZonesToOptions(payload.settings.deliveryZones),
+      );
+    } catch (error) {
+      setActionError(
+        error instanceof Error
+          ? error.message
+          : 'Unable to load Supabase admin records.',
+      );
+    } finally {
+      setIsLoadingWorkspace(false);
+    }
+  }, []);
+
   useEffect(() => {
+    let active = true;
+    fetchAdminSession().then((res) => {
+      if (!active) return;
+      if (res.missingEnv && res.missingEnv.length > 0) {
+        setMissingEnv(res.missingEnv);
+        setConfigMessage(res.message);
+      }
+      if (res.authenticated && res.admin) {
+        setSession(res.admin);
+      } else {
+        setSession(null);
+      }
+      setIsCheckingSession(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (session) {
+      void loadWorkspaceData();
+    }
+  }, [session, loadWorkspaceData]);
+
+  useEffect(() => {
+    if (isCheckingSession) return;
     if (!session && activeSection !== 'login') {
       intendedSectionRef.current = activeSection;
       onNavigateSection('login', { replace: true });
       return;
     }
     if (session && activeSection === 'login') {
-      onNavigateSection('dashboard', { replace: true });
+      onNavigateSection(intendedSectionRef.current || 'dashboard', {
+        replace: true,
+      });
     }
-  }, [session, activeSection, onNavigateSection]);
+  }, [session, isCheckingSession, activeSection, onNavigateSection]);
 
   useEffect(() => {
     if (activeSection !== 'orders' && ordersSearchExternal) {
@@ -243,44 +278,52 @@ export function AdminDashboard({
         id: `act-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
         timestamp: new Date().toISOString(),
       },
-      ...prev.slice(0, 9),
+      ...prev.slice(0, 14),
     ]);
   };
 
-  const handleUpdateDemoOrder = (
+  const handleUpdateOrder = async (
     orderId: string,
     patch: Partial<Pick<AdminOrderRecord, 'orderStatus' | 'paymentStatus'>>,
   ) => {
+    setActionError(null);
     const target = orders.find((o) => o.id === orderId);
-    setOrders((prev) =>
-      prev.map((order) =>
-        order.id === orderId ? { ...order, ...patch } : order,
-      ),
-    );
-    if (target) {
-      const updates: string[] = [];
-      if (patch.orderStatus) {
-        updates.push(
-          `Order Status updated to ${ORDER_STATUS_META[patch.orderStatus].label}`,
-        );
+    try {
+      await updateAdminOrder(orderId, patch);
+      setOrders((prev) =>
+        prev.map((order) =>
+          order.id === orderId ? { ...order, ...patch } : order,
+        ),
+      );
+      if (target) {
+        const updates: string[] = [];
+        if (patch.orderStatus) {
+          updates.push(
+            `Order Status updated to ${ORDER_STATUS_META[patch.orderStatus].label}`,
+          );
+        }
+        if (patch.paymentStatus) {
+          updates.push(
+            `Payment Status updated to ${PAYMENT_STATUS_META[patch.paymentStatus].label}`,
+          );
+        }
+        if (updates.length > 0) {
+          pushActivity({
+            title: `Updated ${target.orderNumber}`,
+            detail: updates.join(' · '),
+            orderNumber: target.orderNumber,
+            kind: patch.paymentStatus ? 'payment' : 'fulfillment',
+          });
+        }
       }
-      if (patch.paymentStatus) {
-        updates.push(
-          `Payment Status updated to ${PAYMENT_STATUS_META[patch.paymentStatus].label}`,
-        );
-      }
-      if (updates.length > 0) {
-        pushActivity({
-          title: `Updated ${target.orderNumber}`,
-          detail: `${updates.join(' · ')} (in-memory demo preview).`,
-          orderNumber: target.orderNumber,
-          kind: patch.paymentStatus ? 'payment' : 'fulfillment',
-        });
-      }
+    } catch (error) {
+      setActionError(
+        error instanceof Error ? error.message : 'Failed to update order.',
+      );
     }
   };
 
-  const handleReviewPayment = ({
+  const handleReviewPayment = async ({
     orderId,
     decision,
     note,
@@ -289,142 +332,199 @@ export function AdminDashboard({
     decision: 'verified' | 'rejected' | 'reupload_requested';
     note?: string;
   }) => {
+    setActionError(null);
     const target = orders.find((o) => o.id === orderId);
-    setOrders((prev) =>
-      prev.map((order) => {
-        if (order.id !== orderId) return order;
-        const nextOrderStatus: AdminOrderStatus =
+    try {
+      const result = await reviewAdminOrderPayment({ orderId, decision, note });
+      setOrders((prev) =>
+        prev.map((order) => {
+          if (order.id !== orderId) return order;
+          return {
+            ...order,
+            paymentStatus: result.paymentStatus,
+            orderStatus: result.orderStatus,
+            paymentReviewNote:
+              result.paymentReviewNote ?? note ?? order.paymentReviewNote,
+          };
+        }),
+      );
+      if (target) {
+        const title =
           decision === 'verified'
-            ? 'processing'
+            ? `Payment verified for ${target.orderNumber}`
             : decision === 'rejected'
-              ? 'cancelled'
-              : 'pending_verification';
-        return {
-          ...order,
-          paymentStatus: decision,
-          orderStatus: nextOrderStatus,
-          paymentReviewNote: note ?? order.paymentReviewNote,
-        };
-      }),
-    );
-
-    if (target) {
-      const title =
-        decision === 'verified'
-          ? `Payment verified for ${target.orderNumber}`
-          : decision === 'rejected'
-            ? `Payment rejected for ${target.orderNumber}`
-            : `Re-upload requested for ${target.orderNumber}`;
-      const detail =
-        decision === 'verified'
-          ? 'Order status advanced to Processing in demo workspace.'
-          : decision === 'rejected'
-            ? `Rejection note: ${note ?? 'No note recorded.'}`
-            : `Re-upload request: ${note ?? 'Customer asked to resubmit clearer receipt.'}`;
-      pushActivity({
-        title,
-        detail,
-        orderNumber: target.orderNumber,
-        kind: 'payment',
-      });
+              ? `Payment rejected for ${target.orderNumber}`
+              : `Re-upload requested for ${target.orderNumber}`;
+        pushActivity({
+          title,
+          detail:
+            note ||
+            (decision === 'verified'
+              ? 'Order status updated to Processing in Supabase.'
+              : 'Payment verification review updated in Supabase.'),
+          orderNumber: target.orderNumber,
+          kind: 'payment',
+        });
+      }
+    } catch (error) {
+      setActionError(
+        error instanceof Error
+          ? error.message
+          : 'Failed to save payment verification decision.',
+      );
     }
   };
 
-  const handleSaveInternalNote = (orderId: string, internalNote: string) => {
+  const handleSaveInternalNote = async (
+    orderId: string,
+    internalNote: string,
+  ) => {
+    setActionError(null);
     const target = orders.find((o) => o.id === orderId);
-    setOrders((prev) =>
-      prev.map((order) =>
-        order.id === orderId
-          ? { ...order, internalPaymentNote: internalNote }
-          : order,
-      ),
-    );
-    if (target) {
-      pushActivity({
-        title: `Internal verification note saved for ${target.orderNumber}`,
-        detail: internalNote || 'Cleared internal verification note.',
-        orderNumber: target.orderNumber,
-        kind: 'payment',
-      });
+    try {
+      await saveAdminOrderInternalNote(orderId, internalNote);
+      setOrders((prev) =>
+        prev.map((order) =>
+          order.id === orderId
+            ? { ...order, internalPaymentNote: internalNote }
+            : order,
+        ),
+      );
+      if (target) {
+        pushActivity({
+          title: `Internal verification note saved (${target.orderNumber})`,
+          detail: internalNote || 'Cleared internal verification note.',
+          orderNumber: target.orderNumber,
+          kind: 'payment',
+        });
+      }
+    } catch (error) {
+      setActionError(
+        error instanceof Error
+          ? error.message
+          : 'Failed to save internal note.',
+      );
     }
   };
 
-  const handleSaveProduct = (product: AdminProductRecord, isNew: boolean) => {
-    setProducts((prev) => {
-      if (isNew) return [product, ...prev];
-      return prev.map((item) => (item.id === product.id ? product : item));
-    });
-    pushActivity({
-      title: isNew
-        ? `Added catalog fragrance: ${product.name}`
-        : `Updated catalog fragrance: ${product.name}`,
-      detail: `${product.variants.length} bottle variants saved in demo workspace.`,
-      kind: 'inventory',
-    });
-  };
-
-  const handleDeleteProduct = (productId: string) => {
-    const target = products.find((p) => p.id === productId);
-    setProducts((prev) => prev.filter((p) => p.id !== productId));
-    if (target) {
+  const handleSaveProduct = async (
+    product: AdminProductRecord,
+    isNew: boolean,
+  ) => {
+    setActionError(null);
+    try {
+      const saved = await saveAdminProduct(product, isNew);
+      setProducts((prev) => {
+        if (isNew) return [saved, ...prev];
+        return prev.map((item) => (item.id === saved.id ? saved : item));
+      });
       pushActivity({
-        title: `Deleted fragrance: ${target.name}`,
-        detail: 'Removed from admin demo catalog.',
+        title: isNew
+          ? `Added catalog fragrance: ${saved.name}`
+          : `Updated catalog fragrance: ${saved.name}`,
+        detail: `${saved.variants.length} bottle variants saved to Supabase.`,
         kind: 'inventory',
       });
+    } catch (error) {
+      setActionError(
+        error instanceof Error ? error.message : 'Failed to save product.',
+      );
     }
   };
 
-  const handleToggleProductStatus = (productId: string) => {
+  const handleDeleteProduct = async (productId: string) => {
+    setActionError(null);
     const target = products.find((p) => p.id === productId);
-    setProducts((prev) =>
-      prev.map((p) =>
-        p.id === productId
-          ? { ...p, status: p.status === 'active' ? 'draft' : 'active' }
-          : p,
-      ),
-    );
-    if (target) {
-      const nextStatus = target.status === 'active' ? 'Draft' : 'Active';
+    try {
+      await deleteAdminProduct(productId);
+      setProducts((prev) => prev.filter((p) => p.id !== productId));
+      if (target) {
+        pushActivity({
+          title: `Deleted fragrance: ${target.name}`,
+          detail: 'Removed product from Supabase catalog.',
+          kind: 'inventory',
+        });
+      }
+    } catch (error) {
+      setActionError(
+        error instanceof Error ? error.message : 'Failed to delete product.',
+      );
+    }
+  };
+
+  const handleToggleProductStatus = async (productId: string) => {
+    setActionError(null);
+    const target = products.find((p) => p.id === productId);
+    if (!target) return;
+    const nextStatus = target.status === 'active' ? 'draft' : 'active';
+    try {
+      await toggleAdminProductStatus(productId, nextStatus);
+      setProducts((prev) =>
+        prev.map((p) =>
+          p.id === productId ? { ...p, status: nextStatus } : p,
+        ),
+      );
       pushActivity({
-        title: `${target.name} set to ${nextStatus}`,
-        detail: 'Product visibility updated in demo catalog.',
+        title: `${target.name} set to ${nextStatus === 'active' ? 'Active' : 'Draft'}`,
+        detail: 'Storefront product visibility saved to Supabase.',
         kind: 'inventory',
       });
+    } catch (error) {
+      setActionError(
+        error instanceof Error
+          ? error.message
+          : 'Failed to update product visibility.',
+      );
     }
   };
 
-  const handleAdjustStock = (
+  const handleAdjustStock = async (
     productId: string,
     sku: string,
     nextStock: number,
   ) => {
-    setProducts((prev) =>
-      prev.map((product) => {
-        if (product.id !== productId) return product;
-        const updatedVariants = product.variants.map((v) =>
-          v.sku === sku ? { ...v, stockCount: nextStock } : v,
-        );
-        return {
-          ...product,
-          inStock: updatedVariants.some((v) => v.stockCount > 0),
-          variants: updatedVariants,
-        };
-      }),
-    );
-    pushActivity({
-      title: `Stock adjusted for ${sku}`,
-      detail: `Variant quantity set to ${nextStock} units in demo workspace.`,
-      kind: 'inventory',
-    });
+    setActionError(null);
+    const product = products.find((p) => p.id === productId);
+    const variant = product?.variants.find((v) => v.sku === sku);
+    if (!product || !variant) return;
+    try {
+      const inStockMap = await adjustAdminInventory([
+        { productId, size: variant.size, stockCount: nextStock },
+      ]);
+      setProducts((prev) =>
+        prev.map((item) => {
+          if (item.id !== productId) return item;
+          const updatedVariants = item.variants.map((v) =>
+            v.sku === sku ? { ...v, stockCount: nextStock } : v,
+          );
+          return {
+            ...item,
+            inStock:
+              inStockMap[productId] ??
+              updatedVariants.some((v) => v.stockCount > 0),
+            variants: updatedVariants,
+          };
+        }),
+      );
+      pushActivity({
+        title: `Stock adjusted for ${sku}`,
+        detail: `Variant quantity saved as ${nextStock} bottles in Supabase.`,
+        kind: 'inventory',
+      });
+    } catch (error) {
+      setActionError(
+        error instanceof Error
+          ? error.message
+          : 'Failed to adjust inventory stock.',
+      );
+    }
   };
 
-  const handleUpdateShipment = ({
+  const handleUpdateShipment = async ({
     orderId,
     courierName,
     trackingCode,
     orderStatus,
-    shipmentDate,
   }: {
     orderId: string;
     courierName: string;
@@ -432,32 +532,40 @@ export function AdminDashboard({
     orderStatus: AdminOrderStatus;
     shipmentDate?: string;
   }) => {
+    setActionError(null);
     const target = orders.find((o) => o.id === orderId);
-    setOrders((prev) =>
-      prev.map((order) => {
-        if (order.id !== orderId) return order;
-        const resolvedDispatchedAt = shipmentDate
-          ? `${shipmentDate}T10:00:00.000Z`
-          : orderStatus === 'shipped' || orderStatus === 'out_for_delivery'
-            ? order.dispatchedAt ?? new Date().toISOString()
-            : order.dispatchedAt;
-
-        return {
-          ...order,
-          courierName,
-          trackingCode,
-          orderStatus,
-          dispatchedAt: resolvedDispatchedAt,
-        };
-      }),
-    );
-    if (target) {
-      pushActivity({
-        title: `Shipment updated for ${target.orderNumber}`,
-        detail: `${courierName}${trackingCode ? ` · ${trackingCode}` : ''} set to ${ORDER_STATUS_META[orderStatus].label}`,
-        orderNumber: target.orderNumber,
-        kind: 'fulfillment',
+    try {
+      const result = await updateAdminOrderShipment({
+        orderId,
+        courierName,
+        trackingCode,
+        orderStatus,
       });
+      setOrders((prev) =>
+        prev.map((order) =>
+          order.id === orderId
+            ? {
+                ...order,
+                courierName: result.courierName,
+                trackingCode: result.trackingCode,
+                orderStatus: result.orderStatus,
+                dispatchedAt: result.dispatchedAt ?? order.dispatchedAt,
+              }
+            : order,
+        ),
+      );
+      if (target) {
+        pushActivity({
+          title: `Shipment updated for ${target.orderNumber}`,
+          detail: `${result.courierName} · ${result.trackingCode} · ${ORDER_STATUS_META[result.orderStatus].label}`,
+          orderNumber: target.orderNumber,
+          kind: 'fulfillment',
+        });
+      }
+    } catch (error) {
+      setActionError(
+        error instanceof Error ? error.message : 'Failed to save shipment.',
+      );
     }
   };
 
@@ -496,20 +604,37 @@ export function AdminDashboard({
     onNavigateSection('orders');
   };
 
-  const handleSignOut = () => {
+  const handleSignOut = async () => {
     setSelectedOrderId(null);
     setMobileSidebarOpen(false);
     intendedSectionRef.current = 'dashboard';
-    saveDemoAdminSession(null);
+    await logoutAdmin().catch(() => undefined);
     setSession(null);
+    setOrders([]);
+    setNotifications([]);
+    setActivity([]);
     onNavigateSection('login');
   };
+
+  if (isCheckingSession) {
+    return (
+      <div className="min-h-screen bg-[#F8F0E7] text-[#351522] flex items-center justify-center p-6">
+        <div className="flex flex-col items-center gap-3 text-center">
+          <Loader2 className="w-7 h-7 animate-spin text-[#8C6526]" />
+          <p className="font-serif text-xl">
+            Verifying administrator session...
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   if (!session || activeSection === 'login') {
     return (
       <AdminLoginPage
+        missingEnv={missingEnv}
+        configMessage={configMessage}
         onSignIn={(nextSession) => {
-          saveDemoAdminSession(nextSession);
           setSession(nextSession);
           const target =
             activeSection !== 'login'
@@ -577,7 +702,7 @@ export function AdminDashboard({
         )}
       </div>
 
-      {/* 11 Admin Navigation Routes + Item 12 Back to Store */}
+      {/* 11 Admin Navigation Routes + Back to Store */}
       <nav
         aria-label="Admin sidebar menu"
         className="flex-1 overflow-y-auto px-3 py-4 space-y-1"
@@ -627,7 +752,7 @@ export function AdminDashboard({
           );
         })}
 
-        {/* 12. Back to Store */}
+        {/* Back to Store */}
         <div className="pt-3 mt-3 border-t border-[#D6AD72]/25">
           <button
             type="button"
@@ -646,7 +771,7 @@ export function AdminDashboard({
         </div>
       </nav>
 
-      {/* Expand Sidebar Button (when compact) & Logout */}
+      {/* Expand Sidebar Button & Logout */}
       <div className="px-3 py-3 border-t border-[#D6AD72]/25 space-y-1.5 shrink-0">
         {isCompact && !closeMobile && (
           <button
@@ -744,8 +869,8 @@ export function AdminDashboard({
               </nav>
             </div>
 
-            {/* Center/Right: Search, Notifications, Profile & Sign Out */}
-            <div className="flex items-center gap-2.5 sm:gap-4 shrink-0">
+            {/* Center/Right: Search, Refresh, Notifications, Profile & Sign Out */}
+            <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
               <form
                 onSubmit={handleTopSearchSubmit}
                 className="hidden md:flex items-center relative"
@@ -760,9 +885,23 @@ export function AdminDashboard({
                   onChange={(e) => setTopSearch(e.target.value)}
                   placeholder="Quick find order # or SKU..."
                   aria-label="Quick search admin workspace"
-                  className="w-52 lg:w-64 pl-8 pr-3 py-1.5 rounded-lg bg-[#F8F0E7] border border-[#D6AD72]/55 text-xs text-[#26151D] placeholder:text-[#5C434E]/65 focus:outline-none focus:border-[#351522]"
+                  className="w-48 lg:w-60 pl-8 pr-3 py-1.5 rounded-lg bg-[#F8F0E7] border border-[#D6AD72]/55 text-xs text-[#26151D] placeholder:text-[#5C434E]/65 focus:outline-none focus:border-[#351522]"
                 />
               </form>
+
+              <button
+                type="button"
+                onClick={() => void loadWorkspaceData()}
+                disabled={isLoadingWorkspace}
+                aria-label="Sync workspace data"
+                title="Refresh data from Supabase"
+                className="p-2 rounded-lg bg-[#F8F0E7] border border-[#D6AD72]/50 text-[#351522] hover:border-[#351522] transition-colors cursor-pointer min-w-[38px] min-h-[38px] flex items-center justify-center disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={`w-4 h-4 ${isLoadingWorkspace ? 'animate-spin' : ''}`}
+                  strokeWidth={1.7}
+                />
+              </button>
 
               {/* Notification Icon */}
               <button
@@ -788,8 +927,8 @@ export function AdminDashboard({
                   <p className="text-xs font-medium text-[#351522] truncate max-w-[150px]">
                     {session.email}
                   </p>
-                  <p className="text-[10px] text-[#8C6526]">
-                    Frontend Demo Session
+                  <p className="text-[10px] text-[#8C6526] capitalize">
+                    {session.role || 'Administrator'}
                   </p>
                 </div>
               </div>
@@ -807,7 +946,27 @@ export function AdminDashboard({
         </header>
 
         {/* Active Admin Route Page */}
-        <main className="flex-1 px-4 sm:px-7 py-6 sm:py-8 max-w-[1440px] w-full mx-auto">
+        <main className="flex-1 px-4 sm:px-7 py-6 sm:py-8 max-w-[1440px] w-full mx-auto space-y-5">
+          {actionError && (
+            <div
+              role="alert"
+              className="p-4 rounded-xl bg-[#FDF3F5] border border-[#7A1D38]/40 flex items-center justify-between gap-3 text-xs sm:text-sm text-[#7A1D38]"
+            >
+              <div className="flex items-start gap-2.5">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.8} />
+                <span>{actionError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActionError(null)}
+                aria-label="Dismiss error"
+                className="p-1 text-[#7A1D38] hover:text-[#351522] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
           {currentSection === 'dashboard' && (
             <AdminOverviewView
               orders={orders}
@@ -825,7 +984,7 @@ export function AdminDashboard({
               externalSearchQuery={ordersSearchExternal}
               onSelectOrder={(order) => setSelectedOrderId(order.id)}
               onUpdateOrderStatus={(orderId, orderStatus) =>
-                handleUpdateDemoOrder(orderId, { orderStatus })
+                void handleUpdateOrder(orderId, { orderStatus })
               }
             />
           )}
@@ -835,8 +994,10 @@ export function AdminDashboard({
               orders={orders}
               walletRecipientNumber={settings.walletRecipientNumber}
               onSelectOrder={(order) => setSelectedOrderId(order.id)}
-              onReviewPayment={handleReviewPayment}
-              onSaveInternalNote={handleSaveInternalNote}
+              onReviewPayment={(params) => void handleReviewPayment(params)}
+              onSaveInternalNote={(orderId, note) =>
+                void handleSaveInternalNote(orderId, note)
+              }
             />
           )}
 
@@ -845,9 +1006,15 @@ export function AdminDashboard({
               products={products}
               categories={categories}
               externalSearchQuery={productsSearchExternal}
-              onSaveProduct={handleSaveProduct}
-              onDeleteProduct={handleDeleteProduct}
-              onToggleProductStatus={handleToggleProductStatus}
+              onSaveProduct={(product, isNew) =>
+                void handleSaveProduct(product, isNew)
+              }
+              onDeleteProduct={(productId) =>
+                void handleDeleteProduct(productId)
+              }
+              onToggleProductStatus={(productId) =>
+                void handleToggleProductStatus(productId)
+              }
             />
           )}
 
@@ -855,7 +1022,9 @@ export function AdminDashboard({
             <AdminInventoryView
               products={products}
               lowStockThreshold={settings.lowStockThreshold}
-              onAdjustStock={handleAdjustStock}
+              onAdjustStock={(productId, sku, nextStock) =>
+                void handleAdjustStock(productId, sku, nextStock)
+              }
             />
           )}
 
@@ -864,41 +1033,81 @@ export function AdminDashboard({
               categories={categories}
               products={products}
               onAddCategory={(cat) => {
-                setCategories((prev) => [...prev, cat]);
-                pushActivity({
-                  title: `Added category: ${cat.name}`,
-                  detail: 'Category created in demo workspace.',
-                  kind: 'system',
-                });
+                void createAdminCategory(cat)
+                  .then((created) => {
+                    setCategories((prev) => [...prev, created]);
+                    pushActivity({
+                      title: `Added category: ${created.name}`,
+                      detail: 'Saved category to Supabase.',
+                      kind: 'system',
+                    });
+                  })
+                  .catch((err) =>
+                    setActionError(
+                      err instanceof Error
+                        ? err.message
+                        : 'Failed to create category.',
+                    ),
+                  );
               }}
               onUpdateCategory={(updated) => {
-                setCategories((prev) =>
-                  prev.map((c) => (c.id === updated.id ? updated : c)),
-                );
-                pushActivity({
-                  title: `Updated category: ${updated.name}`,
-                  detail: 'Category details updated in demo workspace.',
-                  kind: 'system',
-                });
+                void updateAdminCategory(updated)
+                  .then((saved) => {
+                    setCategories((prev) =>
+                      prev.map((c) => (c.id === saved.id ? saved : c)),
+                    );
+                    pushActivity({
+                      title: `Updated category: ${saved.name}`,
+                      detail: 'Category changes saved to Supabase.',
+                      kind: 'system',
+                    });
+                  })
+                  .catch((err) =>
+                    setActionError(
+                      err instanceof Error
+                        ? err.message
+                        : 'Failed to update category.',
+                    ),
+                  );
               }}
               onDeleteCategory={(catId) => {
                 const target = categories.find((c) => c.id === catId);
-                setCategories((prev) => prev.filter((c) => c.id !== catId));
-                if (target) {
-                  pushActivity({
-                    title: `Deleted category: ${target.name}`,
-                    detail: 'Removed category from demo workspace.',
-                    kind: 'system',
-                  });
-                }
+                void deleteAdminCategory(catId)
+                  .then(() => {
+                    setCategories((prev) => prev.filter((c) => c.id !== catId));
+                    if (target) {
+                      pushActivity({
+                        title: `Deleted category: ${target.name}`,
+                        detail: 'Removed category from Supabase.',
+                        kind: 'system',
+                      });
+                    }
+                  })
+                  .catch((err) =>
+                    setActionError(
+                      err instanceof Error
+                        ? err.message
+                        : 'Failed to delete category.',
+                    ),
+                  );
               }}
-              onToggleCategory={(catId) =>
-                setCategories((prev) =>
-                  prev.map((c) =>
-                    c.id === catId ? { ...c, isActive: !c.isActive } : c,
-                  ),
-                )
-              }
+              onToggleCategory={(catId) => {
+                const target = categories.find((c) => c.id === catId);
+                if (!target) return;
+                void toggleAdminCategory(catId, !target.isActive)
+                  .then((saved) => {
+                    setCategories((prev) =>
+                      prev.map((c) => (c.id === saved.id ? saved : c)),
+                    );
+                  })
+                  .catch((err) =>
+                    setActionError(
+                      err instanceof Error
+                        ? err.message
+                        : 'Failed to toggle category.',
+                    ),
+                  );
+              }}
             />
           )}
 
@@ -906,33 +1115,73 @@ export function AdminDashboard({
             <AdminCouponsView
               coupons={coupons}
               onAddCoupon={(coupon) => {
-                setCoupons((prev) => [coupon, ...prev]);
-                pushActivity({
-                  title: `Created coupon ${coupon.code}`,
-                  detail: coupon.description,
-                  kind: 'system',
-                });
+                void createAdminCoupon(coupon)
+                  .then((created) => {
+                    setCoupons((prev) => [created, ...prev]);
+                    pushActivity({
+                      title: `Created coupon ${created.code}`,
+                      detail: created.description,
+                      kind: 'system',
+                    });
+                  })
+                  .catch((err) =>
+                    setActionError(
+                      err instanceof Error
+                        ? err.message
+                        : 'Failed to create coupon.',
+                    ),
+                  );
               }}
               onUpdateCoupon={(updated) => {
-                setCoupons((prev) =>
-                  prev.map((c) => (c.id === updated.id ? updated : c)),
-                );
-                pushActivity({
-                  title: `Updated coupon ${updated.code}`,
-                  detail: updated.description,
-                  kind: 'system',
-                });
+                void updateAdminCoupon(updated)
+                  .then((saved) => {
+                    setCoupons((prev) =>
+                      prev.map((c) => (c.id === saved.id ? saved : c)),
+                    );
+                    pushActivity({
+                      title: `Updated coupon ${saved.code}`,
+                      detail: saved.description,
+                      kind: 'system',
+                    });
+                  })
+                  .catch((err) =>
+                    setActionError(
+                      err instanceof Error
+                        ? err.message
+                        : 'Failed to update coupon.',
+                    ),
+                  );
               }}
-              onToggleCoupon={(couponId) =>
-                setCoupons((prev) =>
-                  prev.map((c) =>
-                    c.id === couponId ? { ...c, isActive: !c.isActive } : c,
-                  ),
-                )
-              }
-              onDeleteCoupon={(couponId) =>
-                setCoupons((prev) => prev.filter((c) => c.id !== couponId))
-              }
+              onToggleCoupon={(couponId) => {
+                const target = coupons.find((c) => c.id === couponId);
+                if (!target) return;
+                void toggleAdminCoupon(couponId, !target.isActive)
+                  .then((saved) => {
+                    setCoupons((prev) =>
+                      prev.map((c) => (c.id === saved.id ? saved : c)),
+                    );
+                  })
+                  .catch((err) =>
+                    setActionError(
+                      err instanceof Error
+                        ? err.message
+                        : 'Failed to toggle coupon.',
+                    ),
+                  );
+              }}
+              onDeleteCoupon={(couponId) => {
+                void deleteAdminCoupon(couponId)
+                  .then(() => {
+                    setCoupons((prev) => prev.filter((c) => c.id !== couponId));
+                  })
+                  .catch((err) =>
+                    setActionError(
+                      err instanceof Error
+                        ? err.message
+                        : 'Failed to delete coupon.',
+                    ),
+                  );
+              }}
             />
           )}
 
@@ -940,28 +1189,69 @@ export function AdminDashboard({
             <AdminShipmentsView
               orders={orders}
               onSelectOrder={(order) => setSelectedOrderId(order.id)}
-              onUpdateShipment={handleUpdateShipment}
+              onUpdateShipment={(params) => void handleUpdateShipment(params)}
             />
           )}
 
           {currentSection === 'notifications' && (
             <AdminNotificationsView
               notifications={notifications}
-              onMarkRead={(id) =>
-                setNotifications((prev) =>
-                  prev.map((n) => (n.id === id ? { ...n, unread: false } : n)),
-                )
-              }
-              onToggleUnread={(id) =>
-                setNotifications((prev) =>
-                  prev.map((n) => (n.id === id ? { ...n, unread: !n.unread } : n)),
-                )
-              }
-              onMarkAllRead={() =>
-                setNotifications((prev) =>
-                  prev.map((n) => ({ ...n, unread: false })),
-                )
-              }
+              onMarkRead={(id) => {
+                void updateAdminNotification({ action: 'mark_read', id })
+                  .then(() => {
+                    setNotifications((prev) =>
+                      prev.map((n) =>
+                        n.id === id ? { ...n, unread: false } : n,
+                      ),
+                    );
+                  })
+                  .catch((err) =>
+                    setActionError(
+                      err instanceof Error
+                        ? err.message
+                        : 'Failed to update notification.',
+                    ),
+                  );
+              }}
+              onToggleUnread={(id) => {
+                const target = notifications.find((n) => n.id === id);
+                if (!target) return;
+                const nextUnread = !target.unread;
+                void updateAdminNotification({
+                  action: 'toggle_unread',
+                  id,
+                  unread: nextUnread,
+                })
+                  .then(() => {
+                    setNotifications((prev) =>
+                      prev.map((n) =>
+                        n.id === id ? { ...n, unread: nextUnread } : n,
+                      ),
+                    );
+                  })
+                  .catch((err) =>
+                    setActionError(
+                      err instanceof Error
+                        ? err.message
+                        : 'Failed to update notification.',
+                    ),
+                  );
+              }}
+              onMarkAllRead={() => {
+                void updateAdminNotification({ action: 'mark_all_read' })
+                  .then(() => {
+                    setNotifications((prev) =>
+                      prev.map((n) => ({ ...n, unread: false })),
+                    );
+                  })
+                  .catch((err) =>
+                    setActionError(
+                      err instanceof Error
+                        ? err.message
+                        : 'Failed to update notifications.',
+                    ),
+                  );
+              }}
               onOpenRelated={(section, orderId) => {
                 onNavigateSection(section);
                 if (orderId) {
@@ -979,14 +1269,27 @@ export function AdminDashboard({
             <AdminSettingsView
               settings={settings}
               onSaveSettings={(nextSettings) => {
-                setSettings(nextSettings);
-                saveStoreSettingsToStorage(nextSettings);
-                pushActivity({
-                  title: 'Updated store settings',
-                  detail:
-                    'Store profile, payment options, wallet instructions, or delivery tariffs updated in demo workspace.',
-                  kind: 'system',
-                });
+                void saveAdminStoreSettings(nextSettings)
+                  .then((saved) => {
+                    setSettings(saved);
+                    setServerStoreConfig(saved);
+                    setServerDeliveryZones(
+                      mapAdminZonesToOptions(saved.deliveryZones),
+                    );
+                    pushActivity({
+                      title: 'Saved store settings to Supabase',
+                      detail:
+                        'Store profile, payment options, wallet account details, and delivery tariffs updated.',
+                      kind: 'system',
+                    });
+                  })
+                  .catch((err) =>
+                    setActionError(
+                      err instanceof Error
+                        ? err.message
+                        : 'Failed to save store settings.',
+                    ),
+                  );
               }}
             />
           )}
@@ -997,7 +1300,9 @@ export function AdminDashboard({
       <AdminOrderDetailModal
         order={selectedOrder}
         onClose={() => setSelectedOrderId(null)}
-        onUpdateDemoOrder={handleUpdateDemoOrder}
+        onUpdateDemoOrder={(orderId, patch) =>
+          void handleUpdateOrder(orderId, patch)
+        }
       />
     </div>
   );

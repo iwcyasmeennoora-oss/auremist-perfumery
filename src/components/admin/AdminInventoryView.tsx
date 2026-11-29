@@ -74,10 +74,11 @@ export function AdminInventoryView({
         />
         <p className="text-xs sm:text-sm text-[#26151D] leading-relaxed">
           <strong className="font-semibold text-[#351522]">
-            Inventory &amp; Stock Control (Demo Mode):
+            Inventory &amp; Stock Control:
           </strong>{' '}
-          Adjust bottle variant stock levels below. Updates immediately reflect
-          in the Overview Low-Stock Alerts and Products summary in memory.
+          Adjust bottle variant stock levels below. Updates save directly to
+          Supabase and immediately reflect in Low-Stock Alerts and the live
+          storefront.
         </p>
       </div>
 
@@ -145,7 +146,7 @@ export function AdminInventoryView({
             </p>
             <p className="text-xs sm:text-sm text-[#5C434E] max-w-md mx-auto">
               {filter === 'out_of_stock' && !searchQuery.trim()
-                ? 'Every bottle variant in the demo catalog currently has available inventory.'
+                ? 'Every bottle variant in the catalog currently has available inventory.'
                 : 'Adjust your SKU search or stock filter to view inventory variants.'}
             </p>
             <button

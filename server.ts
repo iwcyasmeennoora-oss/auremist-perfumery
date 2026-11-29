@@ -9,8 +9,10 @@ import {
   getServerSupabaseDiagnostics,
   isServerSupabaseConfigured,
   testServerSupabaseConnection,
+  validateCouponFromSupabase,
   type CreateOrderRequestBody,
 } from './server/supabaseServer.ts';
+import { dispatchAdminApiRequest } from './server/supabaseAdmin.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -47,6 +49,7 @@ async function startServer() {
       env: {
         hasUrl: diag.hasUrl,
         hasKey: diag.hasKey,
+        hasServiceRole: diag.hasServiceRole,
         urlVar: diag.urlVar,
         keyVar: diag.keyVar,
       },
@@ -83,10 +86,48 @@ async function startServer() {
         products: [],
         variants: [],
         deliveryZones: [],
+        categories: [],
+        storeConfig: null,
         message:
           error instanceof Error
             ? error.message
             : 'Failed to load catalog from Supabase.',
+      });
+    }
+  });
+
+  app.post('/api/coupons/validate', async (req: Request, res: Response) => {
+    try {
+      const body = (req.body ?? {}) as { code?: string; itemSubtotal?: number };
+      const code = typeof body.code === 'string' ? body.code : '';
+      const itemSubtotal = Math.max(0, Number(body.itemSubtotal ?? 0));
+      if (!code.trim()) {
+        res.status(400).json({
+          ok: false,
+          message: 'Please enter a coupon code before applying.',
+        });
+        return;
+      }
+      const result = await validateCouponFromSupabase(code, itemSubtotal);
+      if (!result.ok) {
+        res.status(result.statusCode).json({
+          ok: false,
+          message: result.message,
+        });
+        return;
+      }
+      res.status(200).json({
+        ok: true,
+        coupon: result.coupon,
+        discountAmountPkr: result.discountAmountPkr,
+      });
+    } catch (error) {
+      res.status(400).json({
+        ok: false,
+        message:
+          error instanceof Error
+            ? error.message
+            : 'Unable to validate coupon code.',
       });
     }
   });
@@ -103,6 +144,33 @@ async function startServer() {
           error instanceof Error
             ? error.message
             : 'Unexpected server error while placing your order.',
+      });
+    }
+  });
+
+  app.all('/api/admin/*', async (req: Request, res: Response) => {
+    try {
+      const subPath = (req.params as Record<string, string>)[0] ?? '';
+      const forwardedProto = String(req.headers['x-forwarded-proto'] ?? '');
+      const isHttps = forwardedProto.toLowerCase().includes('https') || req.secure;
+      const result = await dispatchAdminApiRequest({
+        method: req.method,
+        subPath,
+        headers: req.headers,
+        body: req.body,
+        isHttps,
+      });
+      if (result.cookies && result.cookies.length > 0) {
+        res.setHeader('Set-Cookie', result.cookies);
+      }
+      res.status(result.statusCode).json(result.payload);
+    } catch (error) {
+      res.status(500).json({
+        ok: false,
+        message:
+          error instanceof Error
+            ? error.message
+            : 'Unexpected admin API server error.',
       });
     }
   });

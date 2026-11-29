@@ -84,7 +84,8 @@ export interface AdminOrderRecord {
   courierName?: string;
   trackingCode?: string;
   dispatchedAt?: string;
-  isDemoRecord: true;
+  paymentProofPath?: string;
+  isDemoRecord?: boolean;
 }
 
 export interface AdminActivityEntry {
@@ -182,8 +183,9 @@ export interface AdminStoreSettings {
 export interface AdminSession {
   email: string;
   displayName: string;
+  role?: string;
   signedInAt: string;
-  isDemoUiSession: true;
+  isDemoUiSession?: boolean;
 }
 
 export type SalesRangeKey = '7d' | '14d' | '30d';

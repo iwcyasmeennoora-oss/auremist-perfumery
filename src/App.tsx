@@ -23,16 +23,17 @@ import { ShopPage } from './components/ShopPage';
 import { WishlistDrawer } from './components/WishlistDrawer';
 import { ALL_PERFUMES } from './data/fragrances';
 import {
+  calculateCartTotals,
   getVariantStockCount,
+  hydrateStoredCartEntries,
   loadGuestCart,
   saveGuestCart,
-  validateDemoCoupon,
+  validateCouponOnServer,
 } from './lib/cartPricing';
 import {
   loadSessionConfirmedOrder,
   saveSessionConfirmedOrder,
 } from './lib/orderConfirmation';
-import { appendStoredOrderFromCheckout } from './lib/shipping';
 import { fetchLiveCatalogAndZones } from './lib/supabaseCatalog';
 import { loadWishlistIds, saveWishlistIds } from './lib/wishlist';
 import { LUXURY_EASE } from './lib/motion';
@@ -142,6 +143,7 @@ export default function App() {
   );
   const [catalogProducts, setCatalogProducts] =
     useState<PerfumeProduct[]>(ALL_PERFUMES);
+  const [activeCategories, setActiveCategories] = useState<string[]>([]);
   const [selectedProduct, setSelectedProduct] = useState<PerfumeProduct>(
     initialRoute.product,
   );
@@ -169,19 +171,43 @@ export default function App() {
   } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
-  useEffect(() => {
-    let active = true;
-    fetchLiveCatalogAndZones().then(({ products }) => {
-      if (!active) return;
-      setCatalogProducts(products);
-      setSelectedProduct((prev) => {
-        const refreshed = products.find((p) => p.id === prev.id);
-        return refreshed ?? prev;
-      });
+  const syncLiveStorefront = async (revalidateCouponCode?: string | null) => {
+    const { products, categories } = await fetchLiveCatalogAndZones();
+    setCatalogProducts(products);
+    setActiveCategories(categories);
+    setSelectedProduct((prev) => {
+      const refreshed = products.find((p) => p.id === prev.id);
+      return refreshed ?? prev;
     });
-    return () => {
-      active = false;
-    };
+
+    setCartItems((prevCart) => {
+      if (prevCart.length === 0) return prevCart;
+      const syncedCart = hydrateStoredCartEntries(
+        products,
+        prevCart.map((c) => ({
+          productId: c.product.id,
+          size: c.size,
+          quantity: c.quantity,
+        })),
+      );
+
+      if (revalidateCouponCode && syncedCart.length > 0) {
+        const { itemSubtotal } = calculateCartTotals(syncedCart, null);
+        void validateCouponOnServer(revalidateCouponCode, itemSubtotal, null).then(
+          (res) => {
+            if (res.ok && res.coupon) {
+              setAppliedCoupon(res.coupon);
+            }
+          },
+        );
+      }
+
+      return syncedCart;
+    });
+  };
+
+  useEffect(() => {
+    void syncLiveStorefront(initialCart.storedCouponCode);
   }, []);
 
   useEffect(() => {
@@ -375,8 +401,13 @@ export default function App() {
     setAppliedCoupon(null);
   };
 
-  const handleApplyCoupon = (rawCode: string) => {
-    const result = validateDemoCoupon(rawCode, appliedCoupon);
+  const handleApplyCoupon = async (rawCode: string) => {
+    const { itemSubtotal } = calculateCartTotals(cartItems, null);
+    const result = await validateCouponOnServer(
+      rawCode,
+      itemSubtotal,
+      appliedCoupon,
+    );
     if (result.ok && result.coupon) {
       setAppliedCoupon(result.coupon);
     }
@@ -458,16 +489,13 @@ export default function App() {
 
   const handleOrderConfirmed = (order: CheckoutOrderPreview) => {
     saveSessionConfirmedOrder(order);
-    appendStoredOrderFromCheckout(order);
     setConfirmedOrder(order);
     setCartItems([]);
     setAppliedCoupon(null);
     setCurrentPage('order-confirmation');
     pushRoutePath('/order-confirmation');
     window.scrollTo({ top: 0, behavior: 'smooth' });
-    void fetchLiveCatalogAndZones().then(({ products }) => {
-      setCatalogProducts(products);
-    });
+    void syncLiveStorefront();
   };
 
   const handleNavigateAdminSection = (
@@ -488,7 +516,10 @@ export default function App() {
         <AdminDashboard
           activeSection={adminSection}
           onNavigateSection={handleNavigateAdminSection}
-          onReturnToStorefront={() => handleNavigate('home', 'home')}
+          onReturnToStorefront={() => {
+            void syncLiveStorefront();
+            handleNavigate('home', 'home');
+          }}
         />
       </MotionConfig>
     );
@@ -523,6 +554,7 @@ export default function App() {
               <FeaturedCollection
                 products={featuredProducts}
                 selectedCategory={selectedCategory}
+                activeCategories={activeCategories}
                 wishlistIds={wishlistIds}
                 onSelectCategory={setSelectedCategory}
                 onAddToCart={handleAddToCart}

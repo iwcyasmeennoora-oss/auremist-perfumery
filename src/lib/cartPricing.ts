@@ -8,31 +8,6 @@ import {
 
 const GUEST_CART_STORAGE_KEY = 'auremist_guest_cart_v1';
 
-/**
- * Sample coupon definitions used solely to test UI state before backend integration.
- * Not active store promotions. Replace `validateDemoCoupon` with an authenticated
- * backend API request (`POST /api/coupons/validate`) when checkout is connected.
- */
-export const DEMO_COUPONS: Record<string, AppliedCoupon> = {
-  WELCOME10: {
-    code: 'WELCOME10',
-    label: '10% Preview Test (Unverified)',
-    type: 'percentage',
-    value: 10,
-  },
-  AUREMIST200: {
-    code: 'AUREMIST200',
-    label: 'Rs. 200 Preview Test (Unverified)',
-    type: 'fixed',
-    value: 200,
-  },
-};
-
-export interface CouponValidationRequest {
-  code: string;
-  itemSubtotal: number;
-}
-
 export interface CouponValidationResult {
   ok: boolean;
   verified: boolean;
@@ -40,14 +15,11 @@ export interface CouponValidationResult {
   message: string;
 }
 
-/**
- * Future backend integration seam:
- * Replace this synchronous preview check with `async function validateCouponOnServer(req: CouponValidationRequest): Promise<CouponValidationResult>`.
- */
-export function validateDemoCoupon(
+export async function validateCouponOnServer(
   rawCode: string,
+  itemSubtotal: number,
   currentCoupon: AppliedCoupon | null,
-): CouponValidationResult {
+): Promise<CouponValidationResult> {
   const normalized = rawCode.trim().toUpperCase();
 
   if (!normalized) {
@@ -63,7 +35,7 @@ export function validateDemoCoupon(
       ok: false,
       verified: false,
       message:
-        'Coupon codes may only contain letters, numbers, hyphens, or underscores.',
+        'Coupon codes may only contain 3–24 letters, numbers, hyphens, or underscores.',
     };
   }
 
@@ -83,24 +55,49 @@ export function validateDemoCoupon(
     };
   }
 
-  const matched = DEMO_COUPONS[normalized];
-  if (!matched) {
+  try {
+    const response = await fetch('/api/coupons/validate', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({ code: normalized, itemSubtotal }),
+    });
+
+    const data = (await response.json()) as {
+      ok?: boolean;
+      coupon?: AppliedCoupon | null;
+      message?: string;
+    };
+
+    if (!response.ok || !data.ok || !data.coupon) {
+      return {
+        ok: false,
+        verified: false,
+        message:
+          data.message || `Coupon code "${normalized}" could not be applied.`,
+      };
+    }
+
+    const coupon = data.coupon;
+    return {
+      ok: true,
+      verified: true,
+      coupon,
+      message:
+        coupon.type === 'percentage'
+          ? `Promotional privilege ${coupon.code} applied (${coupon.value}% off your subtotal).`
+          : `Promotional privilege ${coupon.code} applied (${formatPrice(coupon.value)} off your subtotal).`,
+    };
+  } catch {
     return {
       ok: false,
       verified: false,
-      message: `Code "${normalized}" could not be verified. Live promotional codes require backend validation once checkout launches.`,
+      message:
+        'Unable to reach the server to verify this coupon code right now.',
     };
   }
-
-  return {
-    ok: true,
-    verified: false,
-    coupon: matched,
-    message:
-      matched.type === 'percentage'
-        ? `Preview test code ${matched.code} applied (${matched.value}% preview deduction; not an active promotion until backend-verified).`
-        : `Preview test code ${matched.code} applied (${formatPrice(matched.value)} preview deduction; not an active promotion until backend-verified).`,
-  };
 }
 
 export function getVariantStockCount(
@@ -178,62 +175,67 @@ export interface HydratedGuestCart {
   items: CartItem[];
   giftWrap: boolean;
   appliedCoupon: AppliedCoupon | null;
+  storedCouponCode: string | null;
+}
+
+export function hydrateStoredCartEntries(
+  products: PerfumeProduct[],
+  entries: StoredCartEntry[],
+): CartItem[] {
+  const hydratedItems: CartItem[] = [];
+  for (const entry of entries) {
+    const product = products.find((p) => p.id === entry.productId);
+    if (!product || !product.inStock) continue;
+
+    const variant = product.variants.find((v) => v.size === entry.size);
+    if (!variant || variant.stockCount <= 0) continue;
+
+    const safeQty = Math.min(
+      variant.stockCount,
+      Math.max(1, Math.floor(Number(entry.quantity) || 1)),
+    );
+
+    hydratedItems.push({
+      product,
+      size: variant.size,
+      unitPrice: variant.price,
+      sku: variant.sku,
+      quantity: safeQty,
+    });
+  }
+  return hydratedItems;
+}
+
+export function getRawStoredCartEntries(): {
+  entries: StoredCartEntry[];
+  giftWrap: boolean;
+  couponCode: string | null;
+} {
+  try {
+    const raw = window.localStorage.getItem(GUEST_CART_STORAGE_KEY);
+    if (!raw) return { entries: [], giftWrap: true, couponCode: null };
+    const parsed = JSON.parse(raw) as Partial<StoredGuestCart>;
+    return {
+      entries: Array.isArray(parsed.items) ? parsed.items : [],
+      giftWrap: typeof parsed.giftWrap === 'boolean' ? parsed.giftWrap : true,
+      couponCode:
+        typeof parsed.couponCode === 'string' && parsed.couponCode.trim()
+          ? parsed.couponCode.trim().toUpperCase()
+          : null,
+    };
+  } catch {
+    return { entries: [], giftWrap: true, couponCode: null };
+  }
 }
 
 export function loadGuestCart(): HydratedGuestCart {
-  const fallback: HydratedGuestCart = {
-    items: [],
-    giftWrap: true,
+  const { entries, giftWrap, couponCode } = getRawStoredCartEntries();
+  return {
+    items: hydrateStoredCartEntries(ALL_PERFUMES, entries),
+    giftWrap,
     appliedCoupon: null,
+    storedCouponCode: couponCode,
   };
-
-  try {
-    const raw = window.localStorage.getItem(GUEST_CART_STORAGE_KEY);
-    if (!raw) return fallback;
-
-    const parsed = JSON.parse(raw) as Partial<StoredGuestCart>;
-    const hydratedItems: CartItem[] = [];
-
-    if (Array.isArray(parsed.items)) {
-      for (const entry of parsed.items) {
-        const product = ALL_PERFUMES.find((p) => p.id === entry.productId);
-        if (!product || !product.inStock) continue;
-
-        const variant = product.variants.find((v) => v.size === entry.size);
-        if (!variant || variant.stockCount <= 0) continue;
-
-        const safeQty = Math.min(
-          variant.stockCount,
-          Math.max(1, Math.floor(Number(entry.quantity) || 1)),
-        );
-
-        hydratedItems.push({
-          product,
-          size: variant.size,
-          unitPrice: variant.price,
-          sku: variant.sku,
-          quantity: safeQty,
-        });
-      }
-    }
-
-    const couponCode =
-      typeof parsed.couponCode === 'string'
-        ? parsed.couponCode.toUpperCase()
-        : null;
-    const appliedCoupon =
-      hydratedItems.length > 0 && couponCode && DEMO_COUPONS[couponCode]
-        ? DEMO_COUPONS[couponCode]
-        : null;
-
-    return {
-      items: hydratedItems,
-      giftWrap: typeof parsed.giftWrap === 'boolean' ? parsed.giftWrap : true,
-      appliedCoupon,
-    };
-  } catch {
-    return fallback;
-  }
 }
 
 export function saveGuestCart(

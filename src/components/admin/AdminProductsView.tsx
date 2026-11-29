@@ -206,11 +206,11 @@ export function AdminProductsView({
         />
         <p className="text-xs sm:text-sm text-[#26151D] leading-relaxed">
           <strong className="font-semibold text-[#351522]">
-            Catalog Products (Demo Workspace):
+            Catalog Products:
           </strong>{' '}
           Add, edit, toggle Active/Draft status, manage fragrance pyramid notes,
-          and delete products in this admin workspace without modifying the live
-          customer storefront until backend catalog APIs are connected.
+          and delete products. Saved changes persist in Supabase and reflect
+          immediately on the live storefront.
         </p>
       </div>
 
@@ -476,7 +476,7 @@ export function AdminProductsView({
             <div className="flex items-center justify-between pb-3 border-b border-[#D6AD72]/30">
               <h2 className="font-serif text-2xl font-medium text-[#351522]">
                 {isCreatingNew
-                  ? 'Add New Fragrance (Demo)'
+                  ? 'Add New Fragrance'
                   : `Edit ${editingProduct.name}`}
               </h2>
               <button
@@ -744,30 +744,54 @@ export function AdminProductsView({
                   className="w-full h-full object-cover"
                 />
               </div>
-              <div className="flex-1 w-full">
+              <div className="flex-1 w-full space-y-2">
                 <label
                   htmlFor="admin-prod-image"
-                  className="block text-xs font-medium text-[#351522] mb-1"
+                  className="block text-xs font-medium text-[#351522]"
                 >
                   Product Bottle Image
                 </label>
-                <select
-                  id="admin-prod-image"
-                  value={editingProduct.image}
-                  onChange={(e) =>
-                    setEditingProduct({
-                      ...editingProduct,
-                      image: e.target.value,
-                    })
-                  }
-                  className="w-full px-3 py-2 rounded-lg bg-[#F8F0E7] border border-[#D6AD72]/60 text-xs focus:outline-none focus:border-[#351522]"
-                >
-                  {PRESET_BOTTLE_IMAGES.map((img) => (
-                    <option key={img.src} value={img.src}>
-                      {img.label}
-                    </option>
-                  ))}
-                </select>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <select
+                    id="admin-prod-image"
+                    value={
+                      PRESET_BOTTLE_IMAGES.some(
+                        (img) => img.src === editingProduct.image,
+                      )
+                        ? editingProduct.image
+                        : ''
+                    }
+                    onChange={(e) => {
+                      if (e.target.value) {
+                        setEditingProduct({
+                          ...editingProduct,
+                          image: e.target.value,
+                        });
+                      }
+                    }}
+                    className="w-full px-3 py-2 rounded-lg bg-[#F8F0E7] border border-[#D6AD72]/60 text-xs focus:outline-none focus:border-[#351522]"
+                  >
+                    <option value="">Custom Image Path / URL</option>
+                    {PRESET_BOTTLE_IMAGES.map((img) => (
+                      <option key={img.src} value={img.src}>
+                        {img.label}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="text"
+                    value={editingProduct.image}
+                    onChange={(e) =>
+                      setEditingProduct({
+                        ...editingProduct,
+                        image: e.target.value,
+                      })
+                    }
+                    placeholder="https://... or /assets/..."
+                    aria-label="Product image URL"
+                    className="w-full px-3 py-2 rounded-lg bg-[#F8F0E7] border border-[#D6AD72]/60 text-xs focus:outline-none focus:border-[#351522]"
+                  />
+                </div>
               </div>
             </div>
 

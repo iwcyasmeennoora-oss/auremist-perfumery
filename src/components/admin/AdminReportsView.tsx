@@ -166,7 +166,7 @@ export function AdminReportsView({ orders, products }: AdminReportsViewProps) {
         o.grandTotal,
       ]),
     ];
-    triggerCsvDownload('auremist-demo-orders-report.csv', rows);
+    triggerCsvDownload('auremist-orders-report.csv', rows);
   };
 
   const handleExportInventoryCsv = () => {
@@ -183,7 +183,7 @@ export function AdminReportsView({ orders, products }: AdminReportsViewProps) {
         ]),
       ),
     ];
-    triggerCsvDownload('auremist-demo-inventory-report.csv', rows);
+    triggerCsvDownload('auremist-inventory-report.csv', rows);
   };
 
   return (
@@ -196,10 +196,10 @@ export function AdminReportsView({ orders, products }: AdminReportsViewProps) {
           />
           <p className="text-xs sm:text-sm text-[#26151D] leading-relaxed">
             <strong className="font-semibold text-[#351522]">
-              Demonstration Reports &amp; Exports:
+              Sales Reports &amp; Exports:
             </strong>{' '}
-            Calculated dynamically from the current sample demo orders and
-            catalog records, not live production accounting.
+            Calculated dynamically from your live Supabase orders and catalog
+            inventory.
           </p>
         </div>
 
@@ -276,7 +276,7 @@ export function AdminReportsView({ orders, products }: AdminReportsViewProps) {
         </div>
 
         <p className="text-xs text-[#5C434E] tabular-nums">
-          Showing {dateFilteredOrders.length} of {orders.length} demo orders
+          Showing {dateFilteredOrders.length} of {orders.length} orders
         </p>
       </section>
 
@@ -284,7 +284,7 @@ export function AdminReportsView({ orders, products }: AdminReportsViewProps) {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <article className="rounded-xl bg-[#FFF5E9] border border-[#D6AD72]/45 p-5 space-y-1">
           <p className="text-[11px] uppercase tracking-[0.14em] text-[#5C434E]">
-            Revenue Summary (Demo)
+            Revenue Summary
           </p>
           <p className="font-serif text-3xl font-semibold text-[#351522] tabular-nums">
             {formatPrice(revenueSummary.grossRevenue)}
@@ -333,7 +333,7 @@ export function AdminReportsView({ orders, products }: AdminReportsViewProps) {
           <div className="flex items-center gap-2 pb-3 border-b border-[#D6AD72]/25">
             <BarChart3 className="w-4 h-4 text-[#8C6526]" strokeWidth={1.7} />
             <h2 className="font-serif text-2xl font-medium text-[#351522]">
-              Payment Method Breakdown (Demo)
+              Payment Method Breakdown
             </h2>
           </div>
 
@@ -365,7 +365,7 @@ export function AdminReportsView({ orders, products }: AdminReportsViewProps) {
         <section className="lg:col-span-6 rounded-xl bg-[#FFF5E9] border border-[#D6AD72]/45 p-5 sm:p-6 space-y-4">
           <div className="pb-3 border-b border-[#D6AD72]/25">
             <h2 className="font-serif text-2xl font-medium text-[#351522]">
-              Order Status Breakdown (Demo)
+              Order Status Breakdown
             </h2>
           </div>
 
@@ -405,7 +405,7 @@ export function AdminReportsView({ orders, products }: AdminReportsViewProps) {
         <section className="lg:col-span-7 rounded-xl bg-[#FFF5E9] border border-[#D6AD72]/45 overflow-hidden">
           <div className="px-5 py-4 bg-[#F8F0E7] border-b border-[#D6AD72]/30">
             <h2 className="font-serif text-2xl font-medium text-[#351522]">
-              Best-Selling Products (Demo)
+              Best-Selling Products
             </h2>
           </div>
 
@@ -455,7 +455,7 @@ export function AdminReportsView({ orders, products }: AdminReportsViewProps) {
         <section className="lg:col-span-5 rounded-xl bg-[#FFF5E9] border border-[#D6AD72]/45 p-5 sm:p-6 space-y-4">
           <div className="pb-3 border-b border-[#D6AD72]/25">
             <h2 className="font-serif text-2xl font-medium text-[#351522]">
-              Orders by Delivery Zone (Demo)
+              Orders by Delivery Zone
             </h2>
           </div>
 

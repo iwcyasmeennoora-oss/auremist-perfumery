@@ -45,7 +45,7 @@ const ORDER_STATUS_OPTIONS: Array<{ value: 'all' | AdminOrderStatus; label: stri
   { value: 'cancelled', label: 'Cancelled' },
 ];
 
-const DEMO_WORKFLOW_STATUSES: AdminOrderStatus[] = [
+const WORKFLOW_STATUSES: AdminOrderStatus[] = [
   'pending',
   'confirmed',
   'processing',
@@ -300,12 +300,12 @@ export function AdminOrdersView({
         <p className="text-xs sm:text-sm text-[#26151D] leading-relaxed">
           <strong className="font-semibold text-[#351522]">
             {viewMode === 'orders'
-              ? 'Order Management (Demo Dataset):'
-              : 'Customer Directory (Derived from Demo Orders):'}
+              ? 'Order Management:'
+              : 'Customer Directory:'}
           </strong>{' '}
           {viewMode === 'orders'
             ? 'Search by order number, customer name, email, or mobile number, filter by status or date range, and open any order to inspect full line items, SKUs, totals, and delivery details.'
-            : 'Inspect unique customer contact profiles, cities, order counts, and PKR spend summarized from the current demo orders. Persistent CRM profiles and account history require backend database integration.'}
+            : 'Inspect unique customer contact profiles, cities, order counts, and PKR spend summarized from live boutique orders.'}
         </p>
       </div>
 
@@ -328,7 +328,7 @@ export function AdminOrdersView({
             </div>
             <span className="text-xs text-[#5C434E] tabular-nums">
               Showing {filteredCustomers.length} of {customerDirectory.length}{' '}
-              demo {customerDirectory.length === 1 ? 'customer' : 'customers'}
+              {customerDirectory.length === 1 ? 'customer' : 'customers'}
             </span>
           </div>
 
@@ -339,8 +339,7 @@ export function AdminOrdersView({
                   No matching customers found
                 </p>
                 <p className="text-xs text-[#5C434E]">
-                  Try clearing your search query to view all demo customer
-                  profiles.
+                  Try clearing your search query to view all customer profiles.
                 </p>
               </div>
             ) : (
@@ -570,7 +569,7 @@ export function AdminOrdersView({
             </p>
             <p className="text-xs sm:text-sm text-[#5C434E] max-w-md mx-auto">
               Adjust your search keywords, status filters, or date range to view
-              matching demonstration orders.
+              matching orders.
             </p>
             {hasActiveFilters && (
               <button
@@ -668,7 +667,7 @@ export function AdminOrdersView({
                           }
                           className={`px-2 py-1 rounded border text-[11px] font-medium cursor-pointer focus:outline-none focus:border-[#351522] ${ORDER_STATUS_META[order.orderStatus].toneClass}`}
                         >
-                          {DEMO_WORKFLOW_STATUSES.map((st) => (
+                          {WORKFLOW_STATUSES.map((st) => (
                             <option
                               key={st}
                               value={st}

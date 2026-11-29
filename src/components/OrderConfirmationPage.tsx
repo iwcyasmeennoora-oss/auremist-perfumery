@@ -17,7 +17,7 @@ import {
   Smartphone,
 } from 'lucide-react';
 import { formatPrice } from '../data/fragrances';
-import { WALLET_RECIPIENT_NUMBER } from '../lib/checkout';
+import { getPublicStoreConfig } from '../lib/shipping';
 import { fadeUpVariants, LUXURY_EASE } from '../lib/motion';
 import {
   buildOrderTrackingTimeline,
@@ -43,6 +43,7 @@ export function OrderConfirmationPage({
   onNavigateCheckout,
 }: OrderConfirmationPageProps) {
   const [showDetailedBreakdown, setShowDetailedBreakdown] = useState(true);
+  const storeConfig = getPublicStoreConfig();
 
   const handleViewOrderDetails = () => {
     setShowDetailedBreakdown(true);
@@ -719,8 +720,8 @@ export function OrderConfirmationPage({
                   <>
                     <div className="flex items-start justify-between gap-4">
                       <dt className="text-[#5C434E]">Wallet Number</dt>
-                      <dd className="text-[#26151D] tabular-nums text-right">
-                        {WALLET_RECIPIENT_NUMBER}
+                      <dd className="font-medium text-[#26151D] tabular-nums text-right">
+                        {storeConfig.walletRecipientNumber}
                       </dd>
                     </div>
 
@@ -758,10 +759,10 @@ export function OrderConfirmationPage({
                 <span>
                   Questions about this order? Contact{' '}
                   <a
-                    href="mailto:concierge@auremist.com"
+                    href={`mailto:${storeConfig.supportEmail}`}
                     className="text-[#351522] underline underline-offset-2"
                   >
-                    concierge@auremist.com
+                    {storeConfig.supportEmail}
                   </a>
                 </span>
               </div>

@@ -1,15 +1,8 @@
 import {
   AdminDeliveryZoneSetting,
-  AdminOrderRecord,
   AdminStoreSettings,
 } from '../types/admin';
-import {
-  CheckoutOrderPreview,
-  DeliveryZoneOption,
-} from '../types/perfume';
-
-const STORE_SETTINGS_STORAGE_KEY = 'auremist_store_settings_v1';
-const PLACED_ORDERS_STORAGE_KEY = 'auremist_placed_orders_v1';
+import { DeliveryZoneOption } from '../types/perfume';
 
 export const PAKISTAN_PROVINCES = [
   'Punjab',
@@ -20,6 +13,35 @@ export const PAKISTAN_PROVINCES = [
   'Azad Jammu & Kashmir',
   'Gilgit-Baltistan',
 ] as const;
+
+export interface PublicStoreConfig {
+  storeName: string;
+  tagline: string;
+  supportEmail: string;
+  supportPhone: string;
+  atelierAddress: string;
+  currencyLabel: string;
+  walletRecipientNumber: string;
+  walletInstructions: string;
+  codEnabled: boolean;
+  easypaisaEnabled: boolean;
+  jazzcashEnabled: boolean;
+}
+
+export const DEFAULT_PUBLIC_STORE_CONFIG: PublicStoreConfig = {
+  storeName: 'AUREMIST PERFUMERY',
+  tagline: 'Find the notes that feel like you.',
+  supportEmail: 'concierge@auremist.com',
+  supportPhone: '+92 300 000 0000',
+  atelierAddress: '24 Clifton Atelier, Karachi',
+  currencyLabel: 'PKR (Rs.)',
+  walletRecipientNumber: '+92 321 577 2078',
+  walletInstructions:
+    'Transfer exact PKR total to the official wallet account above and upload your payment confirmation screenshot before submitting your order.',
+  codEnabled: true,
+  easypaisaEnabled: true,
+  jazzcashEnabled: true,
+};
 
 export const DEFAULT_DELIVERY_ZONES: AdminDeliveryZoneSetting[] = [
   {
@@ -131,86 +153,70 @@ export function mapAdminZonesToOptions(
     }));
 }
 
-export function loadStoreSettingsFromStorage(
-  fallback: AdminStoreSettings,
-): AdminStoreSettings {
-  if (typeof window === 'undefined') return fallback;
-  try {
-    const raw = window.localStorage.getItem(STORE_SETTINGS_STORAGE_KEY);
-    if (!raw) return fallback;
-    const parsed = JSON.parse(raw) as Partial<AdminStoreSettings>;
-    if (!parsed || typeof parsed !== 'object') return fallback;
-
-    const deliveryZones = Array.isArray(parsed.deliveryZones)
-      ? parsed.deliveryZones.filter(
-          (z): z is AdminDeliveryZoneSetting =>
-            Boolean(z) &&
-            typeof z.id === 'string' &&
-            typeof z.name === 'string' &&
-            typeof z.region === 'string' &&
-            typeof z.feePkr === 'number' &&
-            Number.isFinite(z.feePkr) &&
-            z.feePkr >= 0 &&
-            typeof z.active === 'boolean',
-        )
-      : fallback.deliveryZones;
-
-    return {
-      ...fallback,
-      ...parsed,
-      deliveryZones,
-    };
-  } catch {
-    return fallback;
-  }
-}
-
-export function saveStoreSettingsToStorage(
-  settings: AdminStoreSettings,
-): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(
-      STORE_SETTINGS_STORAGE_KEY,
-      JSON.stringify(settings),
-    );
-  } catch {
-    // Ignore storage quota / privacy mode errors
-  }
-}
-
 let liveServerDeliveryZones: DeliveryZoneOption[] | null = null;
+let livePublicStoreConfig: PublicStoreConfig = { ...DEFAULT_PUBLIC_STORE_CONFIG };
 
 export function setServerDeliveryZones(zones: DeliveryZoneOption[] | null): void {
-  liveServerDeliveryZones =
-    zones && zones.length > 0 ? zones : null;
+  liveServerDeliveryZones = zones && zones.length > 0 ? zones : null;
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('auremist:delivery-zones-updated'));
   }
 }
 
-export function getActiveDeliveryZones(): DeliveryZoneOption[] {
-  const defaultZones =
-    liveServerDeliveryZones && liveServerDeliveryZones.length > 0
-      ? liveServerDeliveryZones
-      : mapAdminZonesToOptions(DEFAULT_DELIVERY_ZONES);
+export function setServerStoreConfig(
+  config: Partial<PublicStoreConfig> | AdminStoreSettings | null,
+): void {
+  if (!config) return;
+  livePublicStoreConfig = {
+    storeName:
+      config.storeName && config.storeName.trim()
+        ? config.storeName.trim()
+        : DEFAULT_PUBLIC_STORE_CONFIG.storeName,
+    tagline:
+      config.tagline && config.tagline.trim()
+        ? config.tagline.trim()
+        : DEFAULT_PUBLIC_STORE_CONFIG.tagline,
+    supportEmail:
+      config.supportEmail && config.supportEmail.trim()
+        ? config.supportEmail.trim()
+        : DEFAULT_PUBLIC_STORE_CONFIG.supportEmail,
+    supportPhone:
+      config.supportPhone && config.supportPhone.trim()
+        ? config.supportPhone.trim()
+        : DEFAULT_PUBLIC_STORE_CONFIG.supportPhone,
+    atelierAddress:
+      config.atelierAddress && config.atelierAddress.trim()
+        ? config.atelierAddress.trim()
+        : DEFAULT_PUBLIC_STORE_CONFIG.atelierAddress,
+    currencyLabel:
+      config.currencyLabel && config.currencyLabel.trim()
+        ? config.currencyLabel.trim()
+        : DEFAULT_PUBLIC_STORE_CONFIG.currencyLabel,
+    walletRecipientNumber:
+      config.walletRecipientNumber && config.walletRecipientNumber.trim()
+        ? config.walletRecipientNumber.trim()
+        : DEFAULT_PUBLIC_STORE_CONFIG.walletRecipientNumber,
+    walletInstructions:
+      config.walletInstructions && config.walletInstructions.trim()
+        ? config.walletInstructions.trim()
+        : DEFAULT_PUBLIC_STORE_CONFIG.walletInstructions,
+    codEnabled: config.codEnabled !== false,
+    easypaisaEnabled: config.easypaisaEnabled !== false,
+    jazzcashEnabled: config.jazzcashEnabled !== false,
+  };
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('auremist:store-config-updated'));
+  }
+}
 
-  if (typeof window === 'undefined') {
-    return defaultZones;
-  }
-  try {
-    const raw = window.localStorage.getItem(STORE_SETTINGS_STORAGE_KEY);
-    if (!raw) {
-      return defaultZones;
-    }
-    const parsed = JSON.parse(raw) as Partial<AdminStoreSettings>;
-    if (Array.isArray(parsed?.deliveryZones)) {
-      return mapAdminZonesToOptions(parsed.deliveryZones);
-    }
-  } catch {
-    // Fallback to live server / default configured zones
-  }
-  return defaultZones;
+export function getPublicStoreConfig(): PublicStoreConfig {
+  return livePublicStoreConfig;
+}
+
+export function getActiveDeliveryZones(): DeliveryZoneOption[] {
+  return liveServerDeliveryZones && liveServerDeliveryZones.length > 0
+    ? liveServerDeliveryZones
+    : mapAdminZonesToOptions(DEFAULT_DELIVERY_ZONES);
 }
 
 export function isCountrySupportedForDelivery(country: string): boolean {
@@ -382,87 +388,4 @@ export function resolveDeliveryForAddress(
     recommendedZone,
     eligibleZones,
   };
-}
-
-export function loadStoredCheckoutOrders(): AdminOrderRecord[] {
-  if (typeof window === 'undefined') return [];
-  try {
-    const raw = window.localStorage.getItem(PLACED_ORDERS_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (entry): entry is AdminOrderRecord =>
-        Boolean(entry) &&
-        typeof entry.id === 'string' &&
-        typeof entry.orderNumber === 'string' &&
-        typeof entry.grandTotal === 'number' &&
-        Number.isFinite(entry.grandTotal),
-    );
-  } catch {
-    return [];
-  }
-}
-
-export function appendStoredOrderFromCheckout(order: CheckoutOrderPreview): void {
-  if (typeof window === 'undefined') return;
-  try {
-    const existing = loadStoredCheckoutOrders();
-    if (existing.some((o) => o.orderNumber === order.orderNumber)) return;
-
-    const record: AdminOrderRecord = {
-      id: `local-ord-${Date.now()}`,
-      orderNumber: order.orderNumber,
-      createdAt: order.createdAt,
-      customer: {
-        fullName: order.customer.fullName,
-        mobile: order.customer.mobile,
-        email: order.customer.email,
-        streetAddress: order.address.streetAddress,
-        area: order.address.area,
-        city: order.address.city,
-        province: order.address.province,
-        country: order.address.country,
-        postalCode: order.address.postalCode,
-        deliveryInstructions: order.address.deliveryInstructions || undefined,
-      },
-      items: order.items.map((item) => ({
-        productId: item.product.id,
-        productName: item.product.name,
-        size: item.size,
-        sku: item.sku,
-        quantity: item.quantity,
-        unitPrice: item.unitPrice,
-        lineTotal: item.unitPrice * item.quantity,
-      })),
-      itemSubtotal: order.itemSubtotal,
-      couponCode: order.coupon ? order.coupon.code : null,
-      discountAmount: order.discountAmount,
-      deliveryZone: order.deliveryZoneName ?? 'Unassigned Zone',
-      deliveryFee:
-        order.deliveryFee !== null && Number.isFinite(order.deliveryFee)
-          ? order.deliveryFee
-          : 0,
-      grandTotal: order.grandTotal,
-      paymentMethod: order.paymentMethod,
-      paymentStatus:
-        order.paymentMethod === 'cod'
-          ? 'pay_on_delivery'
-          : 'awaiting_verification',
-      orderStatus:
-        order.paymentMethod === 'cod'
-          ? 'order_received'
-          : 'pending_verification',
-      transactionRefId: order.transactionRefId,
-      hasPrivateProof: Boolean(order.hasSubmittedProof || order.proofFileName),
-      isDemoRecord: true,
-    };
-
-    window.localStorage.setItem(
-      PLACED_ORDERS_STORAGE_KEY,
-      JSON.stringify([record, ...existing].slice(0, 50)),
-    );
-  } catch {
-    // Ignore storage errors gracefully
-  }
 }

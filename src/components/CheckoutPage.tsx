@@ -38,11 +38,12 @@ import {
   PAKISTAN_PROVINCES,
   validateCheckoutSubmission,
   validatePaymentProofFile,
-  WALLET_RECIPIENT_NUMBER,
 } from '../lib/checkout';
 import { fadeUpVariants, LUXURY_EASE } from '../lib/motion';
 import {
+  getPublicStoreConfig,
   isZoneCompatibleWithAddress,
+  type PublicStoreConfig,
   resolveDeliveryForAddress,
 } from '../lib/shipping';
 import {
@@ -103,15 +104,19 @@ export function CheckoutPage({
   const [configuredZones, setConfiguredZones] = useState<DeliveryZoneOption[]>(
     () => getConfiguredDeliveryZones(),
   );
+  const [storeConfig, setStoreConfig] = useState<PublicStoreConfig>(() =>
+    getPublicStoreConfig(),
+  );
 
   const [customer, setCustomer] =
     useState<CheckoutCustomerInfo>(INITIAL_CUSTOMER);
   const [address, setAddress] = useState<CheckoutAddressInfo>(INITIAL_ADDRESS);
   const [selectedZoneId, setSelectedZoneId] = useState<string>('');
-  const [mainPaymentOption, setMainPaymentOption] =
-    useState<PaymentMainOption>('cod');
+  const [mainPaymentOption, setMainPaymentOption] = useState<PaymentMainOption>(
+    () => (getPublicStoreConfig().codEnabled ? 'cod' : 'wallet'),
+  );
   const [walletChoice, setWalletChoice] = useState<'easypaisa' | 'jazzcash'>(
-    'easypaisa',
+    () => (getPublicStoreConfig().easypaisaEnabled ? 'easypaisa' : 'jazzcash'),
   );
   const [paymentProof, setPaymentProof] = useState<PaymentProofState | null>(
     null,
@@ -143,10 +148,26 @@ export function CheckoutPage({
     const refreshZones = () => {
       setConfiguredZones(getConfiguredDeliveryZones());
     };
+    const refreshStoreConfig = () => {
+      const next = getPublicStoreConfig();
+      setStoreConfig(next);
+      if (!next.codEnabled && (next.easypaisaEnabled || next.jazzcashEnabled)) {
+        setMainPaymentOption('wallet');
+      } else if (!next.easypaisaEnabled && !next.jazzcashEnabled && next.codEnabled) {
+        setMainPaymentOption('cod');
+      }
+      if (!next.easypaisaEnabled && next.jazzcashEnabled) {
+        setWalletChoice('jazzcash');
+      } else if (!next.jazzcashEnabled && next.easypaisaEnabled) {
+        setWalletChoice('easypaisa');
+      }
+    };
     window.addEventListener('auremist:delivery-zones-updated', refreshZones);
+    window.addEventListener('auremist:store-config-updated', refreshStoreConfig);
     return () => {
       active = false;
       window.removeEventListener('auremist:delivery-zones-updated', refreshZones);
+      window.removeEventListener('auremist:store-config-updated', refreshStoreConfig);
     };
   }, []);
 
@@ -222,7 +243,7 @@ export function CheckoutPage({
 
   const handleCopyRecipient = async () => {
     try {
-      await navigator.clipboard.writeText(WALLET_RECIPIENT_NUMBER);
+      await navigator.clipboard.writeText(storeConfig.walletRecipientNumber);
       setCopiedNumber(true);
       window.setTimeout(() => setCopiedNumber(false), 2200);
     } catch {
@@ -416,30 +437,13 @@ export function CheckoutPage({
                 </span>
                 <div>
                   <span className="block text-[11px] uppercase tracking-[0.2em] text-[#8C6526] font-semibold">
-                    Order Preview · {confirmedOrder.orderNumber}
+                    Order Confirmed · {confirmedOrder.orderNumber}
                   </span>
                   <h1 className="font-serif text-3xl sm:text-5xl font-medium text-[#351522]">
                     Thank You, {confirmedOrder.customer.fullName}
                   </h1>
                 </div>
               </div>
-
-              {confirmedOrder.isDemoPreview && (
-                <div className="mt-5 p-4 rounded-xl bg-[#FFF5E9] border border-[#D6AD72]/55 flex items-start gap-3">
-                  <Info
-                    className="w-4 h-4 text-[#8C6526] shrink-0 mt-0.5"
-                    strokeWidth={1.8}
-                  />
-                  <p className="text-xs sm:text-sm text-[#26151D] leading-relaxed">
-                    <strong className="font-semibold text-[#351522]">
-                      Frontend Checkout Demonstration:
-                    </strong>{' '}
-                    Backend order APIs and database persistence are not connected
-                    yet. This confirmation preview is not permanently saved, and
-                    submitted transfers are not marked as verified or paid.
-                  </p>
-                </div>
-              )}
             </motion.div>
           </div>
         </section>
@@ -472,7 +476,7 @@ export function CheckoutPage({
             <p className="text-xs text-[#5C434E] leading-relaxed">
               {isCodOrder
                 ? `Exact amount due upon delivery: ${formatPrice(confirmedOrder.grandTotal)}${confirmedOrder.deliveryFee === null ? ' (delivery charges pending store shipping configuration).' : '.'}`
-                : `Recipient number ${WALLET_RECIPIENT_NUMBER}. Our team verifies manual wallet transfers against uploaded proof before dispatch once backend order processing is connected.`}
+                : `Recipient number ${storeConfig.walletRecipientNumber}. Our team verifies manual wallet transfers against uploaded proof before dispatch.`}
             </p>
           </div>
 
@@ -533,7 +537,7 @@ export function CheckoutPage({
                     <div className="flex justify-between gap-3">
                       <dt className="text-[#5C434E]">Wallet Number</dt>
                       <dd className="font-medium text-[#26151D] tabular-nums text-right">
-                        {WALLET_RECIPIENT_NUMBER}
+                        {storeConfig.walletRecipientNumber}
                       </dd>
                     </div>
                     {confirmedOrder.transactionRefId && (
@@ -1340,6 +1344,7 @@ export function CheckoutPage({
                   className="space-y-4"
                 >
                   {/* OPTION 1: Cash on Delivery (COD) */}
+                  {storeConfig.codEnabled && (
                   <div
                     className={`rounded-xl border transition-colors ${
                       mainPaymentOption === 'cod'
@@ -1406,8 +1411,10 @@ export function CheckoutPage({
                       </div>
                     )}
                   </div>
+                  )}
 
                   {/* OPTION 2: Other Payment Methods (Easypaisa & JazzCash) */}
+                  {(storeConfig.easypaisaEnabled || storeConfig.jazzcashEnabled) && (
                   <div
                     className={`rounded-xl border transition-colors ${
                       mainPaymentOption === 'wallet'
@@ -1443,9 +1450,9 @@ export function CheckoutPage({
                             Manual Wallet Transfer
                           </span>
                           <p className="text-xs text-[#5C434E] mt-1 leading-relaxed">
-                            Select Easypaisa or JazzCash, transfer the exact
-                            order amount before placing your order, and upload
-                            your confirmation screenshot.
+                            Select an enabled wallet transfer service, transfer
+                            the exact order amount, and upload your confirmation
+                            screenshot.
                           </p>
                         </div>
                       </div>
@@ -1462,17 +1469,25 @@ export function CheckoutPage({
                           <div className="grid grid-cols-2 gap-3">
                             {(
                               [
-                                {
-                                  id: 'easypaisa',
-                                  title: 'Easypaisa',
-                                  caption: 'Mobile Wallet Transfer',
-                                },
-                                {
-                                  id: 'jazzcash',
-                                  title: 'JazzCash',
-                                  caption: 'Mobile Wallet Transfer',
-                                },
-                              ] as const
+                                ...(storeConfig.easypaisaEnabled
+                                  ? [
+                                      {
+                                        id: 'easypaisa' as const,
+                                        title: 'Easypaisa',
+                                        caption: 'Mobile Wallet Transfer',
+                                      },
+                                    ]
+                                  : []),
+                                ...(storeConfig.jazzcashEnabled
+                                  ? [
+                                      {
+                                        id: 'jazzcash' as const,
+                                        title: 'JazzCash',
+                                        caption: 'Mobile Wallet Transfer',
+                                      },
+                                    ]
+                                  : []),
+                              ]
                             ).map((wallet) => {
                               const active = walletChoice === wallet.id;
                               return (
@@ -1519,7 +1534,7 @@ export function CheckoutPage({
                                 Recipient Number
                               </span>
                               <p className="font-serif text-2xl font-semibold text-[#351522] tabular-nums mt-0.5">
-                                {WALLET_RECIPIENT_NUMBER}
+                                {storeConfig.walletRecipientNumber}
                               </p>
                             </div>
 
@@ -1565,15 +1580,14 @@ export function CheckoutPage({
                                 </strong>{' '}
                                 to{' '}
                                 <strong className="text-[#351522] tabular-nums">
-                                  {WALLET_RECIPIENT_NUMBER}
+                                  {storeConfig.walletRecipientNumber}
                                 </strong>{' '}
                                 using{' '}
                                 {walletChoice === 'easypaisa'
                                   ? 'Easypaisa'
                                   : 'JazzCash'}{' '}
-                                <strong>before placing your order</strong>. Orders
-                                paid by wallet transfer remain in &ldquo;Payment
-                                Awaiting Verification&rdquo; until reviewed.
+                                <strong>before placing your order</strong>.{' '}
+                                {storeConfig.walletInstructions}
                               </>
                             ) : (
                               <>
@@ -1581,7 +1595,7 @@ export function CheckoutPage({
                                 calculate your exact shipping charge and final
                                 transfer amount before sending funds to{' '}
                                 <strong className="text-[#351522] tabular-nums">
-                                  {WALLET_RECIPIENT_NUMBER}
+                                  {storeConfig.walletRecipientNumber}
                                 </strong>
                                 .
                               </>
@@ -1738,6 +1752,7 @@ export function CheckoutPage({
                       </div>
                     )}
                   </div>
+                  )}
                 </div>
               </div>
             </div>
