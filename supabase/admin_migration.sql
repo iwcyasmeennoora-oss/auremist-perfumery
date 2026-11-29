@@ -1,6 +1,6 @@
 -- AUREMIST PERFUMERY - Production Admin & Store Synchronization Migration
--- Safe, idempotent migration: preserves all existing products, variants, zones, and orders.
--- Run this once in Supabase Dashboard -> SQL Editor.
+-- Safe, idempotent migration: preserves all existing products, variants, delivery zones, coupons, and orders.
+-- Run this once in Supabase Dashboard -> SQL Editor (do not drop or truncate existing tables).
 
 create extension if not exists pgcrypto;
 
@@ -19,6 +19,7 @@ $$;
 
 -- ---------------------------------------------------------------------------
 -- 2. Extend existing public.orders table for admin review & shipment tracking
+--    (orders.id is uuid per supabase/schema.sql)
 -- ---------------------------------------------------------------------------
 alter table public.orders
   add column if not exists payment_review_note text,
@@ -38,7 +39,8 @@ create index if not exists idx_orders_order_status on public.orders (order_statu
 create index if not exists idx_orders_payment_status on public.orders (payment_status);
 
 -- ---------------------------------------------------------------------------
--- 3. Extend existing public.products table for scent notes & image URL
+-- 3. Extend existing public.products & ensure safe variant uniqueness
+--    (supports text or uuid products.id; backfills only null fields)
 -- ---------------------------------------------------------------------------
 alter table public.products
   add column if not exists image_url text,
@@ -53,10 +55,11 @@ create trigger trg_products_updated_at
   for each row
   execute function public.auremist_set_updated_at();
 
--- Backfill image URLs and pyramid notes on existing seeded rows only when null
+-- Backfill Vercel-bundled image URLs and pyramid notes on existing seeded rows only when NULL.
+-- Uses coalesce(nullif(slug, ''), id::text) so matching works safely for both text and uuid IDs.
 update public.products
 set
-  image_url = coalesce(image_url, case id
+  image_url = coalesce(image_url, case coalesce(nullif(slug, ''), id::text)
     when 'velvet-oud' then '/src/assets/images/auremist_velvet_oud_1795529090791.jpg'
     when 'ivory-neroli' then '/src/assets/images/perfume_ivory_neroli_clean_1795445716407.jpg'
     when 'nocturne-fig' then '/src/assets/images/auremist_nocturne_fig_1795529092019.jpg'
@@ -68,7 +71,7 @@ set
     when 'amber-silk' then '/src/assets/images/auremist_amber_silk_1795529974407.jpg'
     else image_url
   end),
-  top_notes = coalesce(top_notes, case id
+  top_notes = coalesce(top_notes, case coalesce(nullif(slug, ''), id::text)
     when 'velvet-oud' then 'Pink Peppercorn, Black Currant'
     when 'ivory-neroli' then 'Calabrian Bergamot, Bitter Orange'
     when 'nocturne-fig' then 'Crushed Fig Leaf, Black Plum'
@@ -80,7 +83,7 @@ set
     when 'amber-silk' then 'Spiced Mandarin, Pink Pepper'
     else top_notes
   end),
-  heart_notes = coalesce(heart_notes, case id
+  heart_notes = coalesce(heart_notes, case coalesce(nullif(slug, ''), id::text)
     when 'velvet-oud' then 'Damask Rose, Smoked Incense'
     when 'ivory-neroli' then 'White Tea, Moroccan Neroli'
     when 'nocturne-fig' then 'Florentine Iris, Violet Petal'
@@ -92,7 +95,7 @@ set
     when 'amber-silk' then 'Spanish Labdanum, Heliotrope'
     else heart_notes
   end),
-  base_notes = coalesce(base_notes, case id
+  base_notes = coalesce(base_notes, case coalesce(nullif(slug, ''), id::text)
     when 'velvet-oud' then 'Aged Agarwood, Warm Amber'
     when 'ivory-neroli' then 'Atlas Cedarwood, Ambrette Seed'
     when 'nocturne-fig' then 'Mysore Sandalwood, Tonka Bean'
@@ -104,7 +107,39 @@ set
     when 'amber-silk' then 'Siam Benzoin, Madagascar Vanilla'
     else base_notes
   end)
-where image_url is null or top_notes is null or heart_notes is null or base_notes is null;
+where
+  (image_url is null or top_notes is null or heart_notes is null or base_notes is null)
+  and coalesce(nullif(slug, ''), id::text) in (
+    'velvet-oud',
+    'ivory-neroli',
+    'nocturne-fig',
+    'saffron-dor',
+    'cedar-noir',
+    'rose-velours',
+    'amalfi-citrus',
+    'royal-agar',
+    'amber-silk'
+  );
+
+-- Ensure (product_id, bottle_size) unique index exists for safe variant upserts when no duplicates exist
+do $$
+begin
+  if not exists (
+    select 1
+    from pg_indexes
+    where schemaname = 'public'
+      and tablename = 'product_variants'
+      and indexdef ilike 'create unique index%'
+      and indexdef ilike '%(product_id, bottle_size)%'
+  ) and not exists (
+    select 1
+    from public.product_variants
+    group by product_id, bottle_size
+    having count(*) > 1
+  ) then
+    execute 'create unique index idx_product_variants_product_size on public.product_variants (product_id, bottle_size)';
+  end if;
+end $$;
 
 -- ---------------------------------------------------------------------------
 -- 4. Admin Users Table (linked to Supabase Auth users)
@@ -179,7 +214,7 @@ values
 on conflict (id) do nothing;
 
 -- ---------------------------------------------------------------------------
--- 6. Coupons Table (compatible with existing public.coupons if present)
+-- 6. Coupons Table (compatible with pre-existing uuid/text IDs & type/discount_type)
 -- ---------------------------------------------------------------------------
 create table if not exists public.coupons (
   id text primary key,
@@ -206,6 +241,8 @@ alter table public.coupons
   add column if not exists created_at timestamptz not null default now(),
   add column if not exists updated_at timestamptz not null default now();
 
+create index if not exists idx_coupons_code on public.coupons (code);
+
 drop trigger if exists trg_coupons_updated_at on public.coupons;
 create trigger trg_coupons_updated_at
   before update on public.coupons
@@ -213,35 +250,131 @@ create trigger trg_coupons_updated_at
   execute function public.auremist_set_updated_at();
 
 do $$
+declare
+  v_id_type text;
+  v_has_type boolean;
+  v_has_discount_type boolean;
+  v_has_value boolean;
+  v_has_discount_value boolean;
+  v_has_label boolean;
+  v_cols text[];
+  v_vals_welcome text[];
+  v_vals_auremist text[];
 begin
-  if exists (
-    select 1
-    from information_schema.columns
-    where table_schema = 'public'
-      and table_name = 'coupons'
-      and column_name = 'discount_type'
-  ) and not exists (
-    select 1
-    from information_schema.columns
-    where table_schema = 'public'
-      and table_name = 'coupons'
-      and column_name = 'type'
-  ) then
-    execute $q$
-      insert into public.coupons (id, code, description, discount_type, value, min_order_pkr, usage_count, usage_limit, expires_at, is_active)
-      values
-        ('coup-welcome10', 'WELCOME10', '10% welcome privilege on eligible signature fragrances.', 'percentage', 10, 3000, 0, 100, '2026-12-31', true),
-        ('coup-auremist200', 'AUREMIST200', 'Flat Rs. 200 boutique privilege across all bottle sizes.', 'fixed', 200, 2500, 0, 50, '2026-12-31', true)
-      on conflict (code) do nothing
-    $q$;
+  select data_type into v_id_type
+  from information_schema.columns
+  where table_schema = 'public' and table_name = 'coupons' and column_name = 'id';
+
+  select exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'coupons' and column_name = 'type'
+  ) into v_has_type;
+
+  select exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'coupons' and column_name = 'discount_type'
+  ) into v_has_discount_type;
+
+  -- Only add `type` if the table has neither `type` nor `discount_type`
+  if not v_has_type and not v_has_discount_type then
+    alter table public.coupons add column type text not null default 'percentage';
+    v_has_type := true;
+  end if;
+
+  select exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'coupons' and column_name = 'value'
+  ) into v_has_value;
+
+  select exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'coupons' and column_name = 'discount_value'
+  ) into v_has_discount_value;
+
+  if not v_has_value and not v_has_discount_value then
+    alter table public.coupons add column value integer not null default 10;
+    v_has_value := true;
+  end if;
+
+  select exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'coupons' and column_name = 'label'
+  ) into v_has_label;
+
+  v_cols := array['code', 'description', 'min_order_pkr', 'usage_count', 'usage_limit', 'expires_at', 'is_active'];
+  v_vals_welcome := array[
+    quote_literal('WELCOME10'),
+    quote_literal('10% welcome privilege on eligible signature fragrances.'),
+    '3000',
+    '0',
+    '100',
+    quote_literal('2026-12-31'),
+    'true'
+  ];
+  v_vals_auremist := array[
+    quote_literal('AUREMIST200'),
+    quote_literal('Flat Rs. 200 boutique privilege across all bottle sizes.'),
+    '2500',
+    '0',
+    '50',
+    quote_literal('2026-12-31'),
+    'true'
+  ];
+
+  if v_id_type = 'uuid' then
+    v_cols := array_prepend('id', v_cols);
+    v_vals_welcome := array_prepend('gen_random_uuid()', v_vals_welcome);
+    v_vals_auremist := array_prepend('gen_random_uuid()', v_vals_auremist);
   else
-    alter table public.coupons
-      add column if not exists type text not null default 'percentage';
-    insert into public.coupons (id, code, description, type, value, min_order_pkr, usage_count, usage_limit, expires_at, is_active)
-    values
-      ('coup-welcome10', 'WELCOME10', '10% welcome privilege on eligible signature fragrances.', 'percentage', 10, 3000, 0, 100, '2026-12-31', true),
-      ('coup-auremist200', 'AUREMIST200', 'Flat Rs. 200 boutique privilege across all bottle sizes.', 'fixed', 200, 2500, 0, 50, '2026-12-31', true)
-    on conflict (code) do nothing;
+    v_cols := array_prepend('id', v_cols);
+    v_vals_welcome := array_prepend(quote_literal('coup-welcome10'), v_vals_welcome);
+    v_vals_auremist := array_prepend(quote_literal('coup-auremist200'), v_vals_auremist);
+  end if;
+
+  if v_has_type then
+    v_cols := array_append(v_cols, 'type');
+    v_vals_welcome := array_append(v_vals_welcome, quote_literal('percentage'));
+    v_vals_auremist := array_append(v_vals_auremist, quote_literal('fixed'));
+  end if;
+
+  if v_has_discount_type then
+    v_cols := array_append(v_cols, 'discount_type');
+    v_vals_welcome := array_append(v_vals_welcome, quote_literal('percentage'));
+    v_vals_auremist := array_append(v_vals_auremist, quote_literal('fixed'));
+  end if;
+
+  if v_has_value then
+    v_cols := array_append(v_cols, 'value');
+    v_vals_welcome := array_append(v_vals_welcome, '10');
+    v_vals_auremist := array_append(v_vals_auremist, '200');
+  end if;
+
+  if v_has_discount_value then
+    v_cols := array_append(v_cols, 'discount_value');
+    v_vals_welcome := array_append(v_vals_welcome, '10');
+    v_vals_auremist := array_append(v_vals_auremist, '200');
+  end if;
+
+  if v_has_label then
+    v_cols := array_append(v_cols, 'label');
+    v_vals_welcome := array_append(v_vals_welcome, quote_literal('10% Welcome Privilege'));
+    v_vals_auremist := array_append(v_vals_auremist, quote_literal('Flat Rs. 200 Boutique Privilege'));
+  end if;
+
+  if not exists (select 1 from public.coupons where upper(code) = 'WELCOME10') then
+    execute format(
+      'insert into public.coupons (%s) values (%s)',
+      array_to_string(v_cols, ', '),
+      array_to_string(v_vals_welcome, ', ')
+    );
+  end if;
+
+  if not exists (select 1 from public.coupons where upper(code) = 'AUREMIST200') then
+    execute format(
+      'insert into public.coupons (%s) values (%s)',
+      array_to_string(v_cols, ', '),
+      array_to_string(v_vals_auremist, ', ')
+    );
   end if;
 end $$;
 
@@ -352,6 +485,8 @@ create index if not exists idx_admin_activity_logs_created_at
 
 -- ---------------------------------------------------------------------------
 -- 9. Strict Row Level Security & Least-Privilege Grants
+--    Preserves existing guest checkout INSERT policies on orders, order_items,
+--    and storage.objects (`payment-proofs`).
 -- ---------------------------------------------------------------------------
 alter table public.admin_users enable row level security;
 alter table public.categories enable row level security;
@@ -365,26 +500,96 @@ alter table public.delivery_zones enable row level security;
 alter table public.orders enable row level security;
 alter table public.order_items enable row level security;
 
--- Revoke broad public table permissions
+-- Revoke broad table permissions on admin & internal tables
 revoke all on public.admin_users from anon, authenticated;
 revoke all on public.coupons from anon, authenticated;
 revoke all on public.store_settings from anon, authenticated;
 revoke all on public.admin_notifications from anon, authenticated;
 revoke all on public.admin_activity_logs from anon, authenticated;
 
--- Allow authenticated active admins to query through Supabase when using JWT
+-- Admin-only authenticated grants (gated further by RLS below)
 grant select on public.admin_users to authenticated;
 grant select, insert, update, delete on public.coupons to authenticated;
 grant select, update on public.store_settings to authenticated;
 grant select, insert, update, delete on public.admin_notifications to authenticated;
 grant select, insert on public.admin_activity_logs to authenticated;
 
--- Storefront public read policies (active rows only)
+-- Orders & order_items: preserve guest checkout INSERT while keeping reads/updates admin-only
+revoke all on public.orders from anon, authenticated;
+revoke all on public.order_items from anon, authenticated;
+grant insert on public.orders to anon, authenticated;
+grant insert on public.order_items to anon, authenticated;
+grant select, update on public.orders to authenticated;
+grant select on public.order_items to authenticated;
+
+-- Catalog, delivery zones, categories, and public store config view
+revoke all on public.products from anon, authenticated;
+revoke all on public.product_variants from anon, authenticated;
+revoke all on public.delivery_zones from anon, authenticated;
+revoke all on public.categories from anon, authenticated;
+revoke all on public.public_store_config from anon, authenticated;
+
 grant select on public.products to anon, authenticated;
 grant select on public.product_variants to anon, authenticated;
 grant select on public.delivery_zones to anon, authenticated;
 grant select on public.categories to anon, authenticated;
 grant select on public.public_store_config to anon, authenticated;
+
+grant insert, update, delete on public.products to authenticated;
+grant insert, update, delete on public.product_variants to authenticated;
+grant insert, update, delete on public.delivery_zones to authenticated;
+grant insert, update, delete on public.categories to authenticated;
+
+-- Ensure customer guest checkout INSERT policies exist if not already created
+do $$
+begin
+  if not exists (
+    select 1 from pg_policies
+    where schemaname = 'public'
+      and tablename = 'orders'
+      and policyname = 'Allow guest checkout order insert'
+  ) then
+    create policy "Allow guest checkout order insert"
+      on public.orders
+      for insert
+      to anon, authenticated
+      with check (
+        payment_method in ('cod', 'easypaisa', 'jazzcash')
+        and (
+          (
+            payment_method = 'cod'
+            and payment_status = 'due_on_delivery'
+            and order_status = 'order_received'
+          )
+          or (
+            payment_method in ('easypaisa', 'jazzcash')
+            and payment_status = 'awaiting_verification'
+            and order_status = 'pending_verification'
+          )
+        )
+        and item_subtotal_pkr > 0
+        and delivery_fee_pkr >= 0
+        and total_amount = item_subtotal_pkr - discount_amount_pkr + delivery_fee_pkr
+      );
+  end if;
+
+  if not exists (
+    select 1 from pg_policies
+    where schemaname = 'public'
+      and tablename = 'order_items'
+      and policyname = 'Allow guest checkout order items insert'
+  ) then
+    create policy "Allow guest checkout order items insert"
+      on public.order_items
+      for insert
+      to anon, authenticated
+      with check (
+        quantity > 0
+        and unit_price_pkr >= 0
+        and line_total_pkr = unit_price_pkr * quantity
+      );
+  end if;
+end $$;
 
 drop policy if exists "Public read active products" on public.products;
 create policy "Public read active products"
@@ -451,7 +656,10 @@ create policy "Admin manage own profile"
   on public.admin_users
   for select
   to authenticated
-  using (public.is_active_admin() or user_id = auth.uid());
+  using (
+    user_id = auth.uid()
+    or lower(email) = lower(coalesce(auth.jwt() ->> 'email', ''))
+  );
 
 drop policy if exists "Admin manage coupons" on public.coupons;
 create policy "Admin manage coupons"
@@ -486,7 +694,8 @@ create policy "Admin read insert activity"
   with check (public.is_active_admin());
 
 drop policy if exists "Admin read update orders" on public.orders;
-create policy "Admin read update orders"
+drop policy if exists "Admin read orders" on public.orders;
+create policy "Admin read orders"
   on public.orders
   for select
   to authenticated
@@ -507,7 +716,8 @@ create policy "Admin read order items"
   to authenticated
   using (public.is_active_admin());
 
--- Ensure service_role and admins can read private payment proof objects
+-- Ensure service_role and authenticated admins can read private payment proof objects
+-- without touching existing guest upload policy ("Allow guest payment proof upload").
 drop policy if exists "Admin read payment proofs" on storage.objects;
 create policy "Admin read payment proofs"
   on storage.objects
