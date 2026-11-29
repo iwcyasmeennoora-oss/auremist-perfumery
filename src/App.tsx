@@ -617,6 +617,7 @@ export default function App() {
             onOpenFaq={() => setInfoModal('faq')}
             onOpenPrivacy={() => setInfoModal('privacy')}
             onOpenTerms={() => setInfoModal('terms')}
+            onOpenAdminLogin={() => handleNavigateAdminSection('login')}
           />
         </div>
 

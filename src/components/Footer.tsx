@@ -15,6 +15,7 @@ interface FooterProps {
   onOpenFaq: () => void;
   onOpenPrivacy: () => void;
   onOpenTerms: () => void;
+  onOpenAdminLogin: () => void;
 }
 
 export function Footer({
@@ -23,6 +24,7 @@ export function Footer({
   onOpenFaq,
   onOpenPrivacy,
   onOpenTerms,
+  onOpenAdminLogin,
 }: FooterProps) {
   return (
     <footer
@@ -204,7 +206,7 @@ export function Footer({
 
         <div className="pt-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#FFF5E9]/60">
           <p>© {new Date().getFullYear()} AUREMIST PERFUMERY. All rights reserved.</p>
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2">
             <button
               type="button"
               onClick={onOpenPrivacy}
@@ -220,6 +222,17 @@ export function Footer({
             >
               Terms
             </button>
+            <span aria-hidden="true">·</span>
+            <a
+              href="/admin/login"
+              onClick={(e) => {
+                e.preventDefault();
+                onOpenAdminLogin();
+              }}
+              className="hover:text-[#C69A50] transition-colors cursor-pointer"
+            >
+              Admin Login
+            </a>
           </div>
         </div>
       </div>
